@@ -52,6 +52,8 @@ test('a custom accent recolours every derived token and picks readable text', ()
     ui.apply('Seerr', '#22aa88');
     assert.equal(ui.attributes.get('data-theme'), 'seerr');
     assert.equal(ui.props.get('--accent'), '#22aa88');
+    assert.equal(ui.props.get('--title-color'), '#22aa88');
+    assert.equal(ui.props.get('--accent-fill'), '#22aa88');
     assert.equal(ui.props.get('--accent-soft'), 'rgba(34, 170, 136, 0.16)');
     assert.match(ui.props.get('--accent-grad'), /#22aa88/);
     assert.equal(ui.props.get('--on-accent'), '#0a0a0a');

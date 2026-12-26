@@ -85,8 +85,16 @@
             return new Promise(resolve => {
                 sonarrChoiceResolve = resolve;
                 document.getElementById('modal-title').textContent = 'Choose the matching series';
-                document.getElementById('modal-body').innerHTML = '<p>Confirm the series Sonarr should use. Similar titles can refer to different editions.</p>' + candidates.map(candidate =>
-                    `<p><button class="header-btn" onclick="finishSonarrChoice(${Number(candidate.tvdbId)})">${escapeHtml(candidate.title)}${candidate.year ? ' (' + Number(candidate.year) + ')' : ''} · TVDB ${Number(candidate.tvdbId)}</button></p>`).join('');
+                document.getElementById('modal-body').innerHTML = `
+                    <p class="hint">Confirm the series Sonarr should use. Similar titles can refer to different editions.</p>
+                    <div class="row-list">${candidates.map(candidate => `
+                        <div class="row-item">
+                            <div class="row-text">
+                                <div class="row-title">${escapeHtml(candidate.title)}${candidate.year ? ` (${Number(candidate.year)})` : ''}</div>
+                                <div class="hint">TVDB ${Number(candidate.tvdbId)}</div>
+                            </div>
+                            <button class="header-btn" onclick="finishSonarrChoice(${Number(candidate.tvdbId)})">Use this series</button>
+                        </div>`).join('')}</div>`;
                 document.getElementById('modal-footer').innerHTML = '<button class="header-btn" onclick="finishSonarrChoice(null)">Cancel</button>';
                 document.getElementById('modal').classList.add('active');
             });
@@ -153,6 +161,7 @@
         let authStatus = {};
         let calendarWeekOffset = 0;
         let historyViewMode = 'poster';
+        let historySortField = ''; // '' keeps the server's saved order
         let settingsTab = 'general';
         let selectedEpisodes = new Set();
         let addDownloadSelectedSeries = null;
@@ -334,7 +343,7 @@
             sheet.classList.toggle('open', willOpen);
             sheet.setAttribute('aria-hidden', willOpen ? 'false' : 'true');
             document.getElementById('mobile-more-nav')?.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
-            if (willOpen) requestAnimationFrame(() => sheet.querySelector('.more-sheet-close')?.focus());
+            if (willOpen) requestAnimationFrame(() => sheet.querySelector('.more-sheet-heading button')?.focus());
         }
         function closeMoreSheet() {
             const sheet = document.getElementById('more-sheet');
@@ -394,74 +403,147 @@
             }
         }
 
+        // ================== SHARED MARKUP ==================
+        // One stroke-icon set on the sidebar's 24px grid. Icons take the text colour of the control
+        // they sit in, so every theme colours them the same way (emoji brought their own colours).
+        const ICONS = {
+            alert: '<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
+            calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+            check: '<path d="M20 6 9 17l-5-5"/>',
+            chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+            chevronRight: '<path d="m9 18 6-6-6-6"/>',
+            download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+            error: '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+            eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>',
+            eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M14.12 14.12a3 3 0 1 1-4.24-4.24M1 1l22 22"/>',
+            film: '<rect x="2" y="3" width="20" height="18" rx="2"/><path d="M7 3v18M17 3v18M2 12h20M2 7.5h5M2 16.5h5M17 7.5h5M17 16.5h5"/>',
+            grid: '<path d="M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z"/>',
+            info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+            library: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>',
+            link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+            list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+            lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+            music: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>',
+            pause: '<path d="M7 4v16M17 4v16"/>',
+            play: '<path d="M6 4l14 8-14 8z"/>',
+            plus: '<path d="M12 5v14M5 12h14"/>',
+            refresh: '<path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>',
+            retry: '<path d="M23 4v6h-6"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>',
+            save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+            search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
+            sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+            sort: '<path d="M7 20V4M3 8l4-4 4 4M17 4v16M21 16l-4 4-4-4"/>',
+            trash: '<path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+            user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+            wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+            x: '<path d="M18 6 6 18M6 6l12 12"/>',
+            zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>'
+        };
+
+        function icon(name) {
+            return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+        }
+
+        // Artwork, or a placeholder icon when the URL is missing, unsafe or fails to load.
+        function artwork(url, placeholder = 'film') {
+            return url && isSafeUrl(url)
+                ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(url)} alt="" onerror="this.outerHTML=icon('${placeholder}')">`
+                : icon(placeholder);
+        }
+
+        // `title` and `detail` are fixed interface text, not user or catalog data.
+        function emptyState(iconName, title, detail = '', action = '') {
+            return `
+                <div class="empty-state">
+                    <div class="empty-state-icon">${icon(iconName)}</div>
+                    <div class="empty-state-title">${title}</div>
+                    ${detail ? `<div>${detail}</div>` : ''}
+                    ${action}
+                </div>`;
+        }
+
+        function loadFailure(title, retryCall) {
+            return emptyState('error', title, '', `<button class="header-btn" onclick="${retryCall}">${icon('retry')} Retry</button>`);
+        }
+
+        // Every poster grid (Browse, Seasonal, Seasons, History) uses this card, so artwork, badges
+        // and text line up across pages. `title` and `lines` are plain text.
+        function posterCard({ title, imageUrl, onclick = '', tooltip = '', isMovie = false, flag = '', library = '', lines = [], nextAir = '' }) {
+            return `
+                <div class="history-poster ${onclick ? 'clickable' : 'unavailable'}" ${onclick ? `onclick="${onclick}"` : ''} ${tooltip ? `title="${escapeHtmlAttribute(tooltip)}"` : ''}>
+                    <div class="history-poster-img">
+                        ${artwork(imageUrl)}
+                        ${isMovie ? '<span class="poster-flag poster-type">Movie</span>' : ''}
+                        ${flag ? `<span class="poster-flag">${flag}</span>` : ''}
+                        ${library}
+                    </div>
+                    <div class="history-poster-info">
+                        <div class="history-poster-title" title="${escapeHtmlAttribute(title)}">${escapeHtml(title)}</div>
+                        ${lines.filter(Boolean).map(line => `<div class="history-poster-meta">${escapeHtml(line)}</div>`).join('')}
+                        ${nextAir ? `<div class="history-poster-meta next-air">${escapeHtml(nextAir)}</div>` : ''}
+                    </div>
+                </div>`;
+        }
+
+        function countLabel(count, noun) {
+            return `${count} ${noun}${count === 1 ? '' : 's'}`;
+        }
+
         // ================== DOWNLOADS ==================
         function renderDownloads(container) {
             const removeFinished = config?.general?.removeFinishedDownload || false;
             const autoDownload = config?.queue?.autoDownload || false;
             
+            const statTile = (id, label) => `
+                <div class="card stat-tile">
+                    <div class="stat-num" id="stat-${id}">-</div>
+                    <div class="hint">${label}</div>
+                </div>`;
+
             container.innerHTML = `
                 <div class="page-title">Downloads</div>
                 <div class="page-subtitle">Manage your download queue</div>
-                
-                <!-- Queue Stats -->
-                <div class="queue-stats" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap:10px; margin-bottom:20px;">
-                    <div class="card stat-tile">
-                        <div class="stat-num" style="color:var(--accent-blue);" id="stat-total">-</div>
-                        <div class="hint">Total</div>
-                    </div>
-                    <div class="card stat-tile">
-                        <div class="stat-num" style="color:var(--accent-orange);" id="stat-active">-</div>
-                        <div class="hint">Active</div>
-                    </div>
-                    <div class="card stat-tile">
-                        <div class="stat-num" style="color:var(--accent-yellow);" id="stat-queued">-</div>
-                        <div class="hint">Queued</div>
-                    </div>
-                    <div class="card stat-tile">
-                        <div class="stat-num" style="color:var(--accent-green);" id="stat-completed">-</div>
-                        <div class="hint">Completed</div>
-                    </div>
-                    <div class="card stat-tile">
-                        <div class="stat-num" style="color:var(--accent-red);" id="stat-failed">-</div>
-                        <div class="hint">Failed</div>
-                    </div>
-                    <div class="card stat-tile">
-                        <div class="stat-num" style="color:var(--text-muted);" id="stat-retry">-</div>
-                        <div class="hint">Retrying</div>
-                    </div>
+
+                <div class="queue-stats">
+                    ${statTile('total', 'Total')}
+                    ${statTile('active', 'Active')}
+                    ${statTile('queued', 'Queued')}
+                    ${statTile('completed', 'Completed')}
+                    ${statTile('failed', 'Failed')}
+                    ${statTile('retry', 'Retrying')}
                 </div>
-                
-                <div class="queue-toolbar" style="display:flex; gap:15px; align-items:center; flex-wrap:wrap; margin-bottom:20px;">
+
+                <div class="queue-toolbar">
                     <label class="toggle-switch">
                         <input type="checkbox" id="toggle-remove-finished" ${removeFinished ? 'checked' : ''} onchange="toggleSetting('removeFinished', this.checked)">
                         <span class="toggle-slider"></span>
-                        Remove Finished
+                        Remove finished
                     </label>
                     <label class="toggle-switch">
                         <input type="checkbox" id="toggle-auto-download" ${autoDownload ? 'checked' : ''} onchange="toggleSetting('autoDownload', this.checked)">
                         <span class="toggle-slider"></span>
-                        Auto Download
+                        Auto download
                     </label>
-                    <span id="scheduler-status" class="hint" title="Auto-download scheduler" style="display:flex; align-items:center; gap:6px;">
-                        <span id="scheduler-dot" style="width:8px; height:8px; border-radius:50%; background:var(--text-muted); display:inline-block;"></span>
-                        Scheduler: <span id="scheduler-state">—</span>
-                    </span>
-                    <button class="btn-icon" id="btn-scheduler-run" onclick="triggerScheduler()" title="Run the auto-download check now">
-                        &#9889; Run now
-                    </button>
+                    <div class="scheduler-control">
+                        <span id="scheduler-status" class="hint" title="Checks scheduled series for new episodes">
+                            <span id="scheduler-dot" class="status-dot"></span>
+                            <span>Scheduler: <span id="scheduler-state">—</span></span>
+                        </span>
+                        <button class="header-btn" id="btn-scheduler-run" onclick="triggerScheduler()" title="Check scheduled series for new episodes now">
+                            ${icon('zap')} <span>Run now</span>
+                        </button>
+                    </div>
 
-                    <div class="queue-actions" style="margin-left:auto; display:flex; gap:8px;">
-                        <button class="btn-icon" id="btn-global-pause" onclick="toggleGlobalPause()" title="Pause/Resume Queue" style="display:none;">
-                            &#10074;&#10074; Pause All
+                    <div class="queue-actions">
+                        <button class="header-btn" id="btn-global-pause" onclick="toggleGlobalPause()" style="display:none;"></button>
+                        <button class="header-btn" id="btn-pause-running" onclick="pauseRunning()" title="Pause the downloads that are running now" disabled>
+                            ${icon('pause')} Pause running
                         </button>
-                        <button class="btn-icon" id="btn-retry-failed" onclick="retryFailed()" title="Retry Failed" disabled>
-                            &#8635; Retry
+                        <button class="header-btn" id="btn-retry-failed" onclick="retryFailed()" title="Retry every failed download" disabled>
+                            ${icon('retry')} Retry failed
                         </button>
-                        <button class="btn-icon" id="btn-pause-running" onclick="pauseRunning()" title="Pause Running" disabled>
-                            &#10074;&#10074; Pause
-                        </button>
-                        <button class="btn-icon danger" onclick="clearQueue()" title="Clear Queue">
-                            &#128465; Clear
+                        <button class="header-btn danger" onclick="clearQueue()" title="Remove every item from the queue">
+                            ${icon('trash')} Clear queue
                         </button>
                     </div>
                 </div>
@@ -487,19 +569,21 @@
                 let label = running ? 'running…' : !d.enabled ? 'paused' : !d.subscriptions?.some(s => s.enabled) ? 'no subscriptions' : !d.canDownload ? 'Premium login needed' : 'waiting for next check';
                 if (!running && lastRun && d.enabled && d.canDownload) {
                     const dt = new Date(lastRun);
-                    if (!isNaN(dt)) label = `idle (last run ${dt.toLocaleTimeString()})`;
+                    if (!isNaN(dt)) label = `idle, last run ${dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
                 }
                 stateEl.textContent = label;
-                if (dotEl) dotEl.style.background = running ? 'var(--accent-green)' : 'var(--text-muted)';
+                if (dotEl) dotEl.className = `status-dot ${running ? 'ok' : ''}`;
             } catch (e) {
                 stateEl.textContent = 'unavailable';
-                if (dotEl) dotEl.style.background = 'var(--accent-red)';
+                if (dotEl) dotEl.className = 'status-dot error';
             }
         }
 
         async function triggerScheduler() {
             const btn = document.getElementById('btn-scheduler-run');
-            if (btn) { btn.disabled = true; btn.innerHTML = '&#9889; Running…'; }
+            const label = btn?.querySelector('span');
+            if (btn) btn.disabled = true;
+            if (label) label.textContent = 'Running…';
             try {
                 const res = await fetch('/api/v1/scheduler/trigger', { method: 'POST' });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -508,7 +592,8 @@
             } catch (e) {
                 if (typeof showToast === 'function') showToast('Scheduler trigger failed', 'error');
             } finally {
-                if (btn) { btn.disabled = false; btn.innerHTML = '&#9889; Run now'; }
+                if (btn) btn.disabled = false;
+                if (label) label.textContent = 'Run now';
                 loadSchedulerStatus(); fetchQueueStats();
                 if (currentPage === 'settings' && settingsTab === 'scheduler') await renderSchedulerSettings();
                 if (currentPage === 'downloads') fetchDownloads();
@@ -520,31 +605,25 @@
                 const res = await fetch('/api/v1/queue/stats');
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
-                const statTotal = document.getElementById('stat-total');
-                const statActive = document.getElementById('stat-active');
-                const statQueued = document.getElementById('stat-queued');
-                const statCompleted = document.getElementById('stat-completed');
-                const statFailed = document.getElementById('stat-failed');
-                const statRetry = document.getElementById('stat-retry');
-                if (statTotal) statTotal.textContent = data.total ?? 0;
-                if (statActive) statActive.textContent = data.active ?? 0;
-                if (statQueued) statQueued.textContent = data.queued ?? 0;
-                if (statCompleted) statCompleted.textContent = data.completed ?? 0;
-                if (statFailed) statFailed.textContent = data.failed ?? 0;
-                if (statRetry) statRetry.textContent = data.waitingForRetry ?? 0;
-                
+                const stats = {
+                    total: data.total, active: data.active, queued: data.queued,
+                    completed: data.completed, failed: data.failed, retry: data.waitingForRetry
+                };
+                for (const [name, value] of Object.entries(stats)) {
+                    const el = document.getElementById(`stat-${name}`);
+                    if (!el) continue;
+                    el.textContent = value ?? 0;
+                    // Only counts that need attention are coloured; zeros stay quiet.
+                    el.classList.toggle('is-zero', !value);
+                }
+
                 // Update global pause button
                 isQueueGloballyPaused = data.isGloballyPaused || false;
                 const pauseBtn = document.getElementById('btn-global-pause');
                 if (pauseBtn) {
                     pauseBtn.style.display = 'inline-flex';
-                    if (isQueueGloballyPaused) {
-                        pauseBtn.innerHTML = '&#9654; Resume All';
-                        pauseBtn.title = 'Resume Queue';
-                    } else {
-                        pauseBtn.innerHTML = '&#10074;&#10074; Pause All';
-                        pauseBtn.title = 'Pause Queue';
-                    }
+                    pauseBtn.innerHTML = isQueueGloballyPaused ? `${icon('play')} Resume queue` : `${icon('pause')} Pause queue`;
+                    pauseBtn.title = isQueueGloballyPaused ? 'Let queued downloads start again' : 'Stop the queue from starting downloads';
                 }
             } catch (e) {
                 console.error('Failed to fetch queue stats:', e);
@@ -602,12 +681,7 @@
                 if (pauseBtn) pauseBtn.disabled = !hasActive;
 
                 if (queueData.length === 0) {
-                    list.innerHTML = `
-                        <div class="empty-state">
-                            <div class="empty-state-icon">&#128229;</div>
-                            <div class="empty-state-title">Queue is empty</div>
-                            <div>Add episodes to start downloading</div>
-                        </div>`;
+                    list.innerHTML = emptyState('download', 'Queue is empty', 'Add episodes to start downloading');
                     return;
                 }
 
@@ -619,39 +693,43 @@
                     const isActive = isDownloading || state === 'processing';
                     const isPaused = state === 'paused';
                     const isDone = state === 'done';
+                    const id = escapeJsString(item.id);
+                    const percent = isDone ? 100 : (item.downloadProgress?.percent || 0);
+                    const transfer = [
+                        isActive && percent > 0 ? `${Math.round(percent)}%` : '',
+                        formatDownloadSpeed(item.downloadProgress?.downloadSpeedBytes),
+                        formatETA(item.downloadProgress?.time)
+                    ].filter(Boolean).join(' · ');
+                    const actionButton = (handler, iconName, title, style = '') =>
+                        `<button class="btn-icon ${style}" onclick="${handler}" title="${title}" aria-label="${title}">${icon(iconName)}</button>`;
+                    // A finished download has no state button: resuming it would download it again.
+                    let stateButton = '';
+                    if (state === 'queued' || state === 'waitingforretry') stateButton = actionButton(`startDownload('${id}')`, 'play', 'Start');
+                    else if (isError) stateButton = actionButton(`retryDownload('${id}')`, 'retry', 'Retry');
+                    else if (isActive) stateButton = actionButton(`togglePauseResume('${id}', true)`, 'pause', 'Pause (stops the current download/encode; Resume restarts it)');
+                    else if (!isDone) stateButton = actionButton(`togglePauseResume('${id}', false)`, 'play', 'Resume');
+                    const removeButtons = isDone
+                        ? actionButton(`downloadQueueFile('${id}')`, 'save', 'Save a copy to this device')
+                            + actionButton(`removeFromQueue('${id}')`, 'x', 'Remove from list (file kept on server)')
+                            + actionButton(`deleteDownloadedFile('${id}')`, 'trash', 'Delete the downloaded file from the server', 'danger')
+                        : actionButton(`removeFromQueue('${id}')`, 'trash', isActive ? 'Cancel and remove' : 'Remove', 'danger');
                     return `
                         <div class="download-item">
-                            <div class="download-thumb">
-                                ${item.episode?.thumbnailUrl && isSafeUrl(item.episode.thumbnailUrl) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(item.episode.thumbnailUrl)} alt="" onerror="this.outerHTML='📺'">` : '📺'}
-                            </div>
+                            <div class="download-thumb">${artwork(item.episode?.thumbnailUrl)}</div>
                             <div class="download-content">
                                 <div class="download-header">
-                                    <div style="min-width:0;">
+                                    <div class="download-heading">
                                         <div class="download-title ${item.episode?.highlightAllAvailable ? 'highlight' : ''}">${escapeHtml(item.episode?.title) || 'Unknown'}</div>
                                         <div class="download-info" title="${escapeHtmlAttribute(item.infoText || item.infoTextHover || item.episode?.description || '')}">${escapeHtml(item.infoText || item.episode?.seriesTitle || '')}</div>
                                     </div>
-                                    <div class="download-actions">
-                                        ${state === 'queued' || state === 'waitingforretry'
-                                            ? `<button class="btn-icon primary" onclick="startDownload('${escapeJsString(item.id)}')" title="Start">&#9654;</button>`
-                                            : isError
-                                                ? `<button class="btn-icon" onclick="retryDownload('${escapeJsString(item.id)}')" title="Retry">&#8635;</button>`
-                                                : `<button class="btn-icon" onclick="togglePauseResume('${escapeJsString(item.id)}', ${isActive})" title="${isActive ? 'Pause (stops the current download/encode; Resume restarts it)' : 'Resume'}">${isActive ? '&#10074;&#10074;' : '&#9654;'}</button>`
-                                        }
-                                        ${isDone
-                                            ? `<button class="btn-icon" onclick="downloadQueueFile('${escapeJsString(item.id)}')" title="Save a copy to this device">&#128190;</button>
-                                               <button class="btn-icon" onclick="removeFromQueue('${escapeJsString(item.id)}')" title="Remove from list (file kept on server)">&#10005;</button>
-                                               <button class="btn-icon danger" onclick="deleteDownloadedFile('${escapeJsString(item.id)}')" title="Delete the downloaded file from the server">&#128465;</button>`
-                                            : `<button class="btn-icon danger" onclick="removeFromQueue('${escapeJsString(item.id)}')" title="${isActive ? 'Cancel and remove' : 'Remove'}">&#128465;</button>`
-                                        }
-                                    </div>
+                                    <div class="download-actions">${stateButton}${removeButtons}</div>
                                 </div>
                                 <div class="progress-container">
-                                    <div class="progress-bar ${isDone ? 'complete' : ''} ${isError ? 'error' : ''}" style="width: ${isDone ? 100 : (item.downloadProgress?.percent || 0)}%"></div>
+                                    <div class="progress-bar ${isDone ? 'complete' : ''} ${isError ? 'error' : ''}" style="width: ${percent}%"></div>
                                 </div>
                                 <div class="download-footer">
-                                    <span>${getDoingText(item.downloadProgress)}</span>
-                                    <span>${formatETA(item.downloadProgress?.time)}</span>
-                                    <span>${formatDownloadSpeed(item.downloadProgress?.downloadSpeedBytes)}</span>
+                                    <span class="${isError ? 'text-error' : isDone ? 'text-success' : ''}">${getDoingText(item.downloadProgress)}</span>
+                                    <span class="download-transfer">${transfer}</span>
                                 </div>
                             </div>
                         </div>
@@ -689,31 +767,27 @@
         function renderAddDownload(container) {
             container.innerHTML = `
                 <div class="page-title">Add Download</div>
-                <div class="page-subtitle">Use the search bar at the top to find a series or paste a URL. ${escapeHtml(downloadActionLabel())}: ${authStatus?.isAuthenticated && authStatus?.hasPremium ? 'selected episodes download through Cruncharr.' : 'Sonarr uses its configured sources and quality profile when enabled.'}</div>
+                <div class="page-subtitle">${authStatus?.isAuthenticated && authStatus?.hasPremium ? 'Selected episodes download through Cruncharr' : 'Sonarr finds selected episodes using its own sources and quality profile'}</div>
                 <div class="season-selector">
                     <button class="header-btn primary" id="add-btn" onclick="addSelectedToQueue()" disabled>${downloadActionLabel()}</button>
                     <label class="checkbox-label">
                         <input type="checkbox" id="add-all-checkbox" onchange="toggleAddAll(this.checked)">
-                        All
+                        Select all
                     </label>
                     <button class="header-btn" id="series-schedule" style="display:none" onclick="toggleSeriesSchedule(this)">Schedule new episodes</button>
                     <button class="header-btn" id="music-btn" onclick="showFeaturedMusic()" style="display:none;">
-                        <span>&#127925;</span> Music
+                        ${icon('music')} Music
                     </button>
                     <div class="season-picker">
                         <select class="form-select" id="season-dropdown" aria-label="Season and edition" onchange="onSeasonChange(this.value)">
-                            <option>Select Season</option>
+                            <option>Select season</option>
                         </select>
                     </div>
                 </div>
                 <div id="add-edition-note" class="edition-note" hidden aria-live="polite"></div>
-                <div id="add-default-hint" class="hint" style="display:none; margin:6px 2px 0; font-size:0.82em; opacity:0.8;"></div>
+                <div id="add-default-hint" class="hint info-line" style="display:none;"></div>
                 <div id="add-episodes-list">
-                    <div class="empty-state">
-                        <div class="empty-state-icon">&#128270;</div>
-                        <div class="empty-state-title">Search for a series</div>
-                        <div>Use the search bar at the top &mdash; type a series name or paste a URL</div>
-                    </div>
+                    ${emptyState('search', 'Search for a series', 'Use the search bar at the top to find a series by name or paste a URL')}
                 </div>
             `;
         }
@@ -746,21 +820,19 @@
             globalSearchResults = results;
             popup.style.display = 'block';
             if (results.length === 0) {
-                popup.innerHTML = `<div style="padding:14px; color:var(--text-muted);">${escapeHtml(emptyMessage)}</div>`;
+                popup.innerHTML = `<div class="popup-note">${escapeHtml(emptyMessage)}</div>`;
                 return;
             }
             popup.innerHTML = globalSearchResults.map(s => `
                 <div class="search-result-item" onclick="${s.contentType === 'episode'
                     ? `selectGlobalEpisode('${escapeJsString(s.seriesId || '')}', '${escapeJsString(s.id)}', '${escapeJsString((s.audioLocales || [])[0] || '')}')`
                     : `selectGlobalResult('${escapeJsString(s.id)}')`}">
-                    <div class="search-result-poster">
-                        ${(s.coverArtUrl || s.thumbnailUrl) && isSafeUrl(s.coverArtUrl || s.thumbnailUrl) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(s.coverArtUrl || s.thumbnailUrl)} alt="" onerror="this.outerHTML='📺'">` : '📺'}
-                    </div>
+                    <div class="search-result-poster">${artwork(s.coverArtUrl || s.thumbnailUrl)}</div>
                     <div class="search-result-info">
                         <div class="search-result-title">${escapeHtml(s.title)}</div>
                         <div class="search-result-type">${s.contentType === 'episode'
                             ? `Episode · ${escapeHtml(s.seriesTitle || '')}`
-                            : `${libraryIndicator(s)} ${s.contentType === 'movie_listing' ? 'Movie' : 'Series'}`}</div>
+                            : `${s.contentType === 'movie_listing' ? 'Movie' : 'Series'} ${libraryIndicator(s)}`}</div>
                         <div class="search-result-desc">${escapeHtml(s.description || '')}</div>
                     </div>
                 </div>
@@ -820,7 +892,7 @@
                 if (!globalSearchGate.isCurrent(request) || e.name === 'AbortError') return;
                 const cached = localSearchResults(query);
                 renderGlobalSearchResults(cached, 'Search unavailable. Please try again.');
-                if (cached.length) popup.insertAdjacentHTML('beforeend', '<div class="hint" style="padding:14px;">Showing cached matches. Live search is unavailable.</div>');
+                if (cached.length) popup.insertAdjacentHTML('beforeend', '<div class="popup-note">Showing cached matches. Live search is unavailable.</div>');
             } finally {
                 globalSearchGate.finish(request);
             }
@@ -872,6 +944,12 @@
             return `<span class="edition-badge${edition.label === 'Edition unknown' ? ' edition-unknown' : ''}" title="${escapeHtmlAttribute(edition.explanation)}">${escapeHtml(edition.label)}</span>`;
         }
 
+        // Crunchyroll sends "und" when it has not set an episode's audio language.
+        function dubName(variant) {
+            const name = variant.lang?.name || variant.item?.audioLocale || 'und';
+            return name === 'und' ? 'Unknown' : name;
+        }
+
         function renderAddEpisodesMultiDub(episodesToRender) {
             const list = document.getElementById('add-episodes-list');
             const allCheckbox = document.getElementById('add-all-checkbox');
@@ -885,11 +963,7 @@
             if (addBtn) addBtn.disabled = isAddingToQueue || selectedEpisodes.size === 0;
 
             if (episodes.length === 0) {
-                list.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">&#128270;</div>
-                        <div class="empty-state-title">No episodes found</div>
-                    </div>`;
+                list.innerHTML = emptyState('search', 'No episodes found');
                 return;
             }
 
@@ -903,7 +977,7 @@
                 d.variants.forEach(v => {
                     const loc = v.lang?.crLocale || v.item?.audioLocale;
                     if (!loc) return;
-                    if (!seasonLocaleNames.has(loc)) seasonLocaleNames.set(loc, v.lang?.name || loc);
+                    if (!seasonLocaleNames.has(loc)) seasonLocaleNames.set(loc, dubName(v));
                     if (!seasonLocaleEps.has(loc)) seasonLocaleEps.set(loc, new Set());
                     seasonLocaleEps.get(loc).add(ep.e);
                 });
@@ -913,7 +987,7 @@
                 const chips = Array.from(seasonLocaleNames.entries()).map(([loc, name]) => {
                     const eps = Array.from(seasonLocaleEps.get(loc) || []);
                     const allOn = eps.length > 0 && eps.every(k => selectedEpisodeDubs.get(k)?.has(loc));
-                    return `<div class="dub-option ${allOn ? 'selected' : ''}" onclick="applySeasonDub('${escapeJsString(loc)}')">${escapeHtml(name)}</div>`;
+                    return `<button type="button" class="dub-option ${allOn ? 'selected' : ''}" aria-pressed="${allOn}" onclick="applySeasonDub('${escapeJsString(loc)}')">${escapeHtml(name)}</button>`;
                 }).join('');
                 seasonDubBarHtml = `
                     <div class="season-dub-bar">
@@ -934,7 +1008,7 @@
                     const dubMap = new Map();
                     epData.variants.forEach(v => {
                         const locale = v.lang?.crLocale || v.item?.audioLocale || 'unknown';
-                        const name = v.lang?.name || locale;
+                        const name = dubName(v);
                         const isPremium = v.item?.isPremiumOnly || false;
                         if (!dubMap.has(locale)) {
                             dubMap.set(locale, { name, isPremium });
@@ -945,30 +1019,24 @@
                         const isSelected = selectedDubs.has(locale);
                         const premiumClass = info.isPremium ? 'premium' : '';
                         return `
-                            <div class="dub-option ${isSelected ? 'selected' : ''} ${premiumClass}" onclick="event.stopPropagation(); toggleDubSelection('${escapeJsString(epKey)}', '${escapeJsString(locale)}')">
-                                ${escapeHtml(info.name)}
-                            </div>
+                            <button type="button" class="dub-option ${isSelected ? 'selected' : ''} ${premiumClass}" aria-pressed="${isSelected}" onclick="event.stopPropagation(); toggleDubSelection('${escapeJsString(epKey)}', '${escapeJsString(locale)}')">${escapeHtml(info.name)}</button>
                         `;
                     }).join('');
                 }
                 
                 return `
                     <div class="episode-multi-dub ${isSelected ? 'selected' : ''}" data-episode-key="${escapeHtmlAttribute(epKey)}" onclick="toggleEpisodeSelectionMultiDub('${escapeJsString(epKey)}')">
-                        <div class="episode-thumb">
-                            ${ep.img && isSafeUrl(ep.img) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(ep.img)} alt="" onerror="this.outerHTML='📺'">` : '📺'}
-                        </div>
+                        <div class="episode-thumb">${artwork(ep.img)}</div>
                         <div class="episode-info">
                             <div class="episode-title">${escapeHtml(ep.name) || 'Unknown Episode'}</div>
                             <div class="episode-meta">${escapeHtml(addDownloadEpisodeMeta(ep))} ${renderEditionBadge(ep.edition)}</div>
-                            ${ep.description ? `<div class="episode-desc" style="font-size:0.85em; color:var(--text-secondary); margin-bottom:6px;">${escapeHtml(ep.description)}</div>` : ''}
-                            <div class="dub-section-label">Select Dubs:</div>
+                            ${ep.description ? `<div class="episode-desc">${escapeHtml(ep.description)}</div>` : ''}
                             <div class="dub-selector">
-                                ${dubOptionsHtml || '<span style="color:var(--text-muted); font-size:0.8em;">No dubs available</span>'}
+                                <span class="dub-section-label">Audio</span>
+                                ${dubOptionsHtml || '<span class="hint">No dubs available</span>'}
                             </div>
                         </div>
-                        <div style="display:flex; align-items:flex-start; padding-top:4px;">
-                            <input type="checkbox" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation(); toggleEpisodeSelectionMultiDub('${escapeJsString(epKey)}')">
-                        </div>
+                        <input type="checkbox" class="episode-check" aria-label="Select episode" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation(); toggleEpisodeSelectionMultiDub('${escapeJsString(epKey)}')">
                     </div>
                 `;
             }).join('');
@@ -1025,11 +1093,11 @@
             if (!el) return;
             let src;
             if (sourceOverride) src = sourceOverride;
-            else if (authStatus?.preferredAudioLanguage) src = "your Crunchyroll account's preferred audio";
+            else if (authStatus?.preferredAudioLanguage) src = 'your Crunchyroll account';
             else if (config?.download?.defaultAudio) src = 'Settings → Default Audio';
             else src = 'the app default';
-            el.innerHTML = `&#9432; Audio pre-selected: <strong>${escapeHtml(preferredAudio)}</strong> (from ${src}). Toggle per episode to change just this download — it won't alter your saved defaults.`;
-            el.style.display = 'block';
+            el.innerHTML = `${icon('info')} <span>Audio pre-selected: <strong>${escapeHtml(languageName(preferredAudio))}</strong> (from ${src}). Changes here only affect this download.</span>`;
+            el.style.display = 'flex';
         }
 
         function toggleDubSelection(epKey, locale) {
@@ -1317,10 +1385,10 @@
             const kind = s.category === 'sub' ? 'subtitle' : 'audio';
             const el = document.createElement('div');
             el.id = 'lang-suggest-prompt';
-            el.style.cssText = 'position:fixed; right:18px; bottom:18px; z-index:9000; max-width:340px; background:var(--card-bg,#1c1c1e); border:1px solid var(--border,#333); border-radius:10px; padding:14px 16px; box-shadow:0 8px 28px rgba(0,0,0,.45); font-size:0.9em;';
+            el.className = 'prompt-card';
             el.innerHTML = `
-                <div style="margin-bottom:10px;">You keep choosing <strong>${escapeHtml(s.locale)}</strong> ${kind}. Make it your default ${kind} language?</div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <div>You keep choosing <strong>${escapeHtml(languageName(s.locale))}</strong> ${kind}. Make it your default ${kind} language?</div>
+                <div class="button-row">
                     <button class="header-btn primary" data-act="accept">Yes, set default</button>
                     <button class="header-btn" data-act="dismiss">Not now</button>
                     <button class="header-btn" data-act="decline">Don't ask again</button>
@@ -1365,19 +1433,17 @@
                 const modalEl = document.getElementById('modal');
                 if (modalTitle) modalTitle.textContent = 'Featured Music Videos';
                 if (modalBody) modalBody.innerHTML = `
-                    <div style="max-height: 400px; overflow-y: auto;">
+                    <div class="row-list">
                         ${videos.map(video => {
                             const thumb = video.images?.thumbnail?.[0]?.[0]?.source || video.images?.thumbnail?.[0]?.source;
                             return `
-                            <div style="padding: 12px; border-bottom: 1px solid var(--border-color); display: flex; align-items: center; gap: 12px;">
-                                <div style="width: 80px; height: 45px; background: var(--bg-tertiary); border-radius: 4px; display: flex; align-items: center; justify-content: center; overflow: hidden;">
-                                    ${thumb && isSafeUrl(thumb) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(thumb)} style="width: 100%; height: 100%; object-fit: cover;" alt="" onerror="this.outerHTML='🎵'">` : '🎵'}
-                                </div>
-                                <div style="flex: 1;">
-                                    <div style="font-weight: 500;">${escapeHtml(video.title || 'Unknown')}</div>
+                            <div class="row-item">
+                                <div class="row-thumb">${artwork(thumb, 'music')}</div>
+                                <div class="row-text">
+                                    <div class="row-title">${escapeHtml(video.title || 'Unknown')}</div>
                                     <div class="hint">${escapeHtml(video.episode_type || 'Music Video')}</div>
                                 </div>
-                                <button class="header-btn" onclick="addMusicVideoToQueue('${escapeJsString(video.id)}', '${escapeJsString(video.title || '')}')">Add</button>
+                                <button class="header-btn" onclick="addMusicVideoToQueue('${escapeJsString(video.id)}', '${escapeJsString(video.title || '')}')">${icon('plus')} Add</button>
                             </div>
                         `}).join('')}
                     </div>
@@ -1421,16 +1487,19 @@
             container.innerHTML = `
                 <div class="page-title">Calendar</div>
                 <div class="page-subtitle">Upcoming episode releases</div>
-                <div class="calendar-controls" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
-                    <button class="header-btn" onclick="changeWeek(-1)">&#9664; Prev</button>
-                    <div class="calendar-center-controls" style="display:flex; gap:10px; align-items:center;">
-                        <button class="header-btn" onclick="fetchCalendar(true)">&#128260; Refresh</button>
-                        <select class="form-select mw-170" id="calendar-dub-filter" onchange="onCalendarDubFilterChange(this.value)" title="Filter by audio (dub) language">
-                            <option value="none" ${initialDubFilter === 'none' ? 'selected' : ''}>All Languages</option>
+                <div class="calendar-controls">
+                    <div class="calendar-week-nav">
+                        <button class="btn-icon" onclick="changeWeek(-1)" title="Previous week" aria-label="Previous week">${icon('chevronLeft')}</button>
+                        <button class="btn-icon" onclick="changeWeek(1)" title="Next week" aria-label="Next week">${icon('chevronRight')}</button>
+                        <span class="calendar-range" id="calendar-range"></span>
+                    </div>
+                    <div class="calendar-center-controls">
+                        <select class="form-select" id="calendar-dub-filter" onchange="onCalendarDubFilterChange(this.value)" title="Filter by audio (dub) language" aria-label="Audio language">
+                            <option value="none" ${initialDubFilter === 'none' ? 'selected' : ''}>All languages</option>
                             ${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${initialDubFilter === o.value ? 'selected' : ''}>${o.label}</option>`).join('')}
                         </select>
+                        <button class="header-btn" onclick="fetchCalendar(true)">${icon('refresh')} Refresh</button>
                     </div>
-                    <button class="header-btn" onclick="changeWeek(1)">Next &#9654;</button>
                 </div>
                 <div id="calendar-grid">
                     <div class="loading"><div class="spinner"></div>Loading calendar...</div>
@@ -1634,6 +1703,8 @@
                 // given date, so pass the Sunday of the displayed week.
                 const sunday = new Date(monday);
                 sunday.setDate(monday.getDate() + 6);
+                const range = document.getElementById('calendar-range');
+                if (range) range.textContent = `${shortDate(monday)} – ${shortDate(sunday)}`;
                 const sundayStr = `${sunday.getFullYear()}-${String(sunday.getMonth() + 1).padStart(2, '0')}-${String(sunday.getDate()).padStart(2, '0')}`;
 
                 const res = await fetch(`/api/v1/calendar/custom?date=${sundayStr}&language=${encodeURIComponent(metaLang)}&dubFilter=${encodeURIComponent(dubFilter)}${forceUpdate ? '&forceUpdate=true' : ''}`, {
@@ -1645,11 +1716,7 @@
                 const grid = document.getElementById('calendar-grid');
                 if (!grid) return;
                 if (!data.days || data.days.length === 0) {
-                    grid.innerHTML = `
-                        <div class="empty-state" style="grid-column:1/-1;">
-                            <div class="empty-state-icon">&#128197;</div>
-                            <div class="empty-state-title">No calendar data</div>
-                        </div>`;
+                    grid.innerHTML = emptyState('calendar', 'No calendar data');
                     return;
                 }
 
@@ -1662,23 +1729,24 @@
                 grid.innerHTML = data.days.map((day, idx) => {
                     const date = day.date ? new Date(day.date) : null;
                     const dayName = day.dayName || (date && !isNaN(date.getTime()) ? dayNames[date.getDay()] : 'Day');
-                    const dateDisplay = date && !isNaN(date.getTime()) ? date.toLocaleDateString() : '';
+                    const dateDisplay = date ? shortDate(date) : '';
                     const dayEpisodes = isAllLangs ? consolidateCalendarEpisodes(day.episodes || []) : (day.episodes || []);
+                    const isToday = date?.toDateString() === new Date().toDateString();
                     return `
-                        <div class="calendar-day">
+                        <div class="calendar-day ${isToday ? 'today' : ''}">
                             <div class="calendar-day-header">
-                                <div class="calendar-day-date">${dateDisplay}</div>
                                 <div class="calendar-day-name">${escapeHtml(dayName)}</div>
+                                <div class="calendar-day-date">${dateDisplay}</div>
                             </div>
                             <div class="calendar-day-content">
                                 ${dayEpisodes.length > 0 ? dayEpisodes.map(ep => {
                                     const epDate = ep.airDate ? new Date(ep.airDate) : null;
                                     const timeDisplay = epDate && !isNaN(epDate.getTime()) ? epDate.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '';
                                     const historyMark = ep.isInHistory && ep.showHistoryMark
-                                        ? `<div class="calendar-history-mark mark-${(ep.historyDownloadState || 'none').toLowerCase()}" title="${
+                                        ? `<span class="calendar-history-mark mark-${(ep.historyDownloadState || 'none').toLowerCase()}" title="${
                                             ep.historyDownloadState === 'Downloaded' ? 'Downloaded'
                                             : ep.historyDownloadState === 'PartlyDownloaded' ? 'Partly downloaded'
-                                            : ep.historyDownloadState === 'NotDownloaded' ? 'Not downloaded' : ''}"></div>`
+                                            : ep.historyDownloadState === 'NotDownloaded' ? 'Not downloaded' : ''}"></span>`
                                         : '';
                                     // Choose the dub to request: in a consolidated (all-languages)
                                     // card prefer the user's default audio if the episode offers it,
@@ -1689,10 +1757,7 @@
                                     const preferredAudio = config?.download?.defaultAudio || authStatus?.preferredAudioLanguage || '';
                                     const chosenDub = chooseCalendarDub(isAllLangs, dubFilter, epLocales, preferredAudio);
                                     const canOpenEpisode = ep.hasAired && !ep.isUpcoming && ep.id && ep.seriesId;
-                                    const thumbContents = `
-                                        ${ep.thumbnailUrl && isSafeUrl(ep.thumbnailUrl) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(ep.thumbnailUrl)} alt="" onerror="this.outerHTML='📺'">` : '📺'}
-                                        <div class="calendar-episode-number">${escapeHtml(ep.episodeNumber || '')}</div>
-                                    `;
+                                    const thumbContents = artwork(ep.thumbnailUrl);
                                     const episodeThumb = canOpenEpisode
                                         ? `<button type="button"
                                                 class="calendar-episode-thumb calendar-episode-open"
@@ -1703,29 +1768,34 @@
                                            </button>`
                                         : `<div class="calendar-episode-thumb ${ep.isUpcoming ? 'poster' : ''}">${thumbContents}</div>`;
                                     return `
-                                    <div class="calendar-episode ${ep.isPremiere ? 'premiere' : ''} ${ep.isUpcoming ? 'upcoming' : ''}">
-                                        ${historyMark}
-                                        <div class="calendar-episode-time">${timeDisplay}</div>
+                                    <div class="calendar-episode ${ep.isUpcoming ? 'upcoming' : ''}">
                                         ${episodeThumb}
-                                        <div class="calendar-episode-title" data-series-id="${escapeHtml(ep.seriesId || '')}">${escapeHtml(ep.seriesTitle || ep.seasonName || '')}</div>
-                                        ${calendarEpisodeLine(ep) ? `<div class="calendar-episode-line">${escapeHtml(calendarEpisodeLine(ep))}</div>` : ''}
-                                        ${ep.seasonName && ep.seasonName !== ep.seriesTitle
-                                            ? `<div class="calendar-episode-season">${escapeHtml(ep.seasonName)}</div>`
-                                            : ''}
-                                        ${(ep.audioLocales && ep.audioLocales.length > 0)
-                                            ? `<div class="calendar-episode-langs">${ep.audioLocales.map(l => `<span class="cal-lang">${escapeHtml(l)}</span>`).join('')}</div>`
-                                            : (ep.audioLocale ? `<div class="calendar-episode-locale">${escapeHtml(ep.audioLocale)}</div>` : '')}
-                                        ${ep.isUpcoming
-                                            ? '<span class="badge badge-upcoming">Upcoming</span>'
-                                            : (ep.isPremiumOnly ? '<span class="badge badge-premium">Premium</span>' : '')}
-                                        ${ep.hasAired && !ep.isUpcoming ? `<button class="header-btn primary" style="margin-top:6px; font-size:0.75em; padding:4px 10px;" onclick="addEpisodeToQueue('${escapeJsString(ep.id)}', '${escapeJsString(ep.seriesTitle || ep.seasonName || '')}', '${escapeJsString(ep.episodeNumber || '')}', '${escapeJsString(ep.thumbnailUrl || '')}', '${escapeJsString(chosenDub)}')">${downloadActionLabel()}</button>` : ''}
+                                        <div class="calendar-episode-body">
+                                            <div class="calendar-episode-time">
+                                                ${historyMark}
+                                                <span>${timeDisplay}</span>
+                                                ${ep.isPremiere ? '<span class="badge badge-new">Premiere</span>' : ''}
+                                                ${ep.isUpcoming ? '<span class="badge">Upcoming</span>' : ''}
+                                                ${ep.isPremiumOnly && !ep.isUpcoming && !authStatus?.hasPremium ? '<span class="badge badge-premium">Premium</span>' : ''}
+                                            </div>
+                                            <div class="calendar-episode-title" data-series-id="${escapeHtml(ep.seriesId || '')}">${escapeHtml(ep.seriesTitle || ep.seasonName || '')}</div>
+                                            ${calendarEpisodeLine(ep) ? `<div class="calendar-episode-line" title="${escapeHtmlAttribute(calendarEpisodeLine(ep))}">${escapeHtml(calendarEpisodeLine(ep))}</div>` : ''}
+                                            ${ep.seasonName && ep.seasonName !== ep.seriesTitle
+                                                ? `<div class="calendar-episode-season" title="${escapeHtmlAttribute(ep.seasonName)}">${escapeHtml(ep.seasonName)}</div>`
+                                                : ''}
+                                            ${epLocales.length ? `<div class="calendar-episode-langs">${epLocales.map(l => `<span class="cal-lang">${escapeHtml(l)}</span>`).join('')}</div>` : ''}
+                                            ${ep.hasAired && !ep.isUpcoming ? `<button class="header-btn small" title="${downloadActionLabel()}" onclick="addEpisodeToQueue('${escapeJsString(ep.id)}', '${escapeJsString(ep.seriesTitle || ep.seasonName || '')}', '${escapeJsString(ep.episodeNumber || '')}', '${escapeJsString(ep.thumbnailUrl || '')}', '${escapeJsString(chosenDub)}')">${icon('download')} ${downloadActionLabel() === 'Request in Sonarr' ? 'Request' : 'Download'}</button>` : ''}
+                                        </div>
                                     </div>
                                     `;
-                                }).join('') : '<div style="color:var(--text-muted); text-align:center; padding:20px 0;">No episodes</div>'}
+                                }).join('') : '<div class="calendar-day-empty">No episodes</div>'}
                             </div>
                         </div>
                     `;
                 }).join('');
+                // On narrow windows the week scrolls sideways, so start it at today.
+                const today = grid.querySelector('.calendar-day.today');
+                if (today) grid.scrollLeft = today.offsetLeft - grid.offsetLeft;
 
                 // Optional title lookups must not delay the usable calendar or replace its cards.
                 const titles = await enrichCalendarSeriesTitles(data.days,
@@ -1740,12 +1810,7 @@
                 const grid = document.getElementById('calendar-grid');
                 if (grid) {
                     grid.className = '';
-                    grid.innerHTML = `
-                        <div class="empty-state">
-                            <div class="empty-state-icon">&#10060;</div>
-                            <div class="empty-state-title">Failed to load calendar</div>
-                            <button class="header-btn" onclick="fetchCalendar()">Retry</button>
-                        </div>`;
+                    grid.innerHTML = loadFailure('Failed to load calendar', 'fetchCalendar()');
                 }
             } finally {
                 calendarRequestGate.finish(calendarRequest);
@@ -1802,22 +1867,14 @@
                 renderUpcomingSeasonsContent(episodes || []);
             } catch (e) {
                 const el = document.getElementById('seasons-content');
-                if (el) el.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">&#10060;</div>
-                        <div class="empty-state-title">Failed to load upcoming episodes</div>
-                    </div>`;
+                if (el) el.innerHTML = loadFailure('Failed to load upcoming episodes', 'fetchUpcomingSeasons()');
             }
         }
 
         function renderUpcomingSeasonsContent(episodes) {
             const content = document.getElementById('seasons-content');
             if (!episodes || episodes.length === 0) {
-                content.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">&#128270;</div>
-                        <div class="empty-state-title">No upcoming episodes found</div>
-                    </div>`;
+                content.innerHTML = emptyState('search', 'No upcoming episodes found');
                 return;
             }
 
@@ -1840,44 +1897,39 @@
 
             content.innerHTML = `
                 <div class="history-poster-grid">
-                    ${seriesList.map(series => `
-                        <div class="history-poster clickable" onclick="showSeriesEpisodesModal('${escapeJsString(series.seriesId)}', '${escapeJsString(series.seriesTitle)}')">
-                            <div class="history-poster-img">
-                                <span class="poster-type-badge">Series</span>
-                                ${libraryIndicator(series)}
-                                ${series.thumbnailUrl && isSafeUrl(series.thumbnailUrl) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(series.thumbnailUrl)} alt="" onerror="this.outerHTML='📺'">` : '📺'}
-                                ${series.episodes?.some(e => e.isPremiere) ? `<div class="history-poster-badge">Premiere</div>` : ''}
-                            </div>
-                            <div class="history-poster-info">
-                                <div class="history-poster-title" title="${escapeHtmlAttribute(series.seriesTitle)}">${escapeHtml(series.seriesTitle)}</div>
-                                <div class="history-poster-meta">${series.episodes?.length || 0} upcoming episode(s)</div>
-                                <div class="history-poster-meta" style="color: var(--accent-green);">
-                                    Next: ${series.episodes?.length > 0 ? formatDate(series.episodes[0].airDate) : 'Unknown'}
-                                </div>
-                            </div>
-                        </div>
-                    `).join('')}
+                    ${seriesList.map(series => posterCard({
+                        title: series.seriesTitle,
+                        imageUrl: series.thumbnailUrl,
+                        onclick: `showSeriesEpisodesModal('${escapeJsString(series.seriesId)}', '${escapeJsString(series.seriesTitle)}')`,
+                        flag: series.episodes.some(e => e.isPremiere) ? 'Premiere' : '',
+                        library: libraryIndicator(series),
+                        lines: [countLabel(series.episodes.length, 'upcoming episode')],
+                        nextAir: airTimeLabel(series.episodes[0].airDate) || 'Air date unknown'
+                    })).join('')}
                 </div>`;
         }
 
         // ================== BROWSE ==================
         function renderBrowse(container) {
             container.innerHTML = `
-                <div class="browse-header-row" style="display:flex; align-items:center; justify-content:space-between; gap:var(--space-4); flex-wrap:wrap;">
-                    <div>
-                        <div class="page-title">Browse All Series</div>
-                        <div class="page-subtitle">Crunchyroll’s catalog for your region, including titles with no episodes currently listed</div>
-                    </div>
-                    <div id="browse-rating-btns" style="display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end; align-items:center;"></div>
-                </div>
+                <div class="page-title">Browse All Series</div>
+                <div class="page-subtitle">Crunchyroll’s catalog for your region, including titles with no episodes currently listed</div>
                 <div class="browse-filter-bar">
-                    <span class="browse-filter-label">Dub language</span>
-                    <select class="form-select mw-180" id="browse-dub-filter" onchange="onBrowseDubFilterChange(this.value)">
-                        <option value="">All languages</option>
-                        ${LANG_OPTIONS.map(o=>`<option value="${escapeHtmlAttribute(o.value)}" ${browseDubFilter===o.value?'selected':''}>${escapeHtml(o.label)}</option>`).join('')}
-                    </select>
-                    <label class="browse-filter-label"><input type="checkbox" id="browse-hide-library" ${browseHideLibrary ? 'checked' : ''} onchange="browseHideLibrary=this.checked;renderBrowseFiltered()"> Hide series in Sonarr</label>
-                    <span class="browse-filter-count" id="browse-count"></span>
+                    <label class="browse-filter-label">Dub language
+                        <select class="form-select" id="browse-dub-filter" onchange="onBrowseDubFilterChange(this.value)">
+                            <option value="">All languages</option>
+                            ${LANG_OPTIONS.map(o=>`<option value="${escapeHtmlAttribute(o.value)}" ${browseDubFilter===o.value?'selected':''}>${escapeHtml(o.label)}</option>`).join('')}
+                        </select>
+                    </label>
+                    <div class="season-tabs" id="browse-rating-btns" role="group" aria-label="Maturity rating"></div>
+                    <label class="toggle-switch">
+                        <input type="checkbox" id="browse-hide-library" ${browseHideLibrary ? 'checked' : ''} onchange="browseHideLibrary=this.checked;renderBrowseFiltered()">
+                        <span class="toggle-slider"></span>
+                        Hide series in Sonarr
+                    </label>
+                </div>
+                <div class="result-line">
+                    <span id="browse-count"></span>
                     <span id="browse-library-status" role="status"></span>
                 </div>
                 <div id="browse-content">
@@ -1898,16 +1950,22 @@
             }
         }
 
+        // The one Sonarr label used on posters, search results and episode rows. The dot is green
+        // only when Sonarr already has files.
+        function sonarrBadge(label, detail = '', hasFiles = false) {
+            return `<span class="library-badge" ${detail ? `title="${escapeHtmlAttribute(detail)}"` : ''}><span class="status-dot ${hasFiles ? 'ok' : ''}"></span>${label}</span>`;
+        }
+
         function libraryBadge(series) {
             const match = CruncharrLibrary.findSeries(sonarrLibraryIndex, series);
             if (!match && sonarrLibraryPending.has(series.id || series.seriesId))
-                return `<span class="library-badge">${sonarrLibraryInProgress ? 'Checking Sonarr…' : 'Sonarr match unverified'}</span>`;
+                return sonarrBadge(sonarrLibraryInProgress ? 'Checking Sonarr…' : 'Sonarr match unverified');
             if (!match) return '';
             const files = match.episodeFileCount;
             const detail = files == null ? 'Series is tracked in Sonarr. Open to check episodes.'
                 : files === 0 ? 'Tracked in Sonarr; no episode files yet.'
-                : `${files} episode file(s) in Sonarr. Open the series to check for missing episodes and languages.`;
-            return `<span class="library-badge" title="${escapeHtmlAttribute(detail)}">${files === 0 ? 'Tracked in Sonarr' : 'In Sonarr'}</span>`;
+                : `${countLabel(files, 'episode file')} in Sonarr. Open the series to check for missing episodes and languages.`;
+            return sonarrBadge(files === 0 ? 'Tracked in Sonarr' : 'In Sonarr', detail, files > 0);
         }
 
         function libraryIndicator(series) {
@@ -2029,12 +2087,7 @@
             } catch (e) {
                 if (currentPage !== 'browse') return;
                 const content = document.getElementById('browse-content');
-                if (content) content.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">&#10060;</div>
-                        <div class="empty-state-title">Failed to load series</div>
-                        <button class="header-btn" onclick="fetchAllSeries()">Retry</button>
-                    </div>`;
+                if (content) content.innerHTML = loadFailure('Failed to load series', 'fetchAllSeries()');
             }
         }
 
@@ -2073,9 +2126,9 @@
                 .forEach(c => { if (c) present.add(String(c).toUpperCase()); }));
             const codes = [...present].sort((a, b) => ratingRank(a) - ratingRank(b) || a.localeCompare(b));
             const btn = code =>
-                `<button class="season-tab ${browseRatingFilter.has(code) ? 'active' : ''}" onclick="onBrowseRatingToggle('${escapeJsString(code)}')">${escapeHtml(code)}</button>`;
+                `<button class="season-tab ${browseRatingFilter.has(code) ? 'active' : ''}" aria-pressed="${browseRatingFilter.has(code)}" onclick="onBrowseRatingToggle('${escapeJsString(code)}')">${escapeHtml(code)}</button>`;
             const clearBtn = browseRatingFilter.size
-                ? `<button class="season-tab" onclick="clearBrowseRating()">Clear</button>` : '';
+                ? `<button class="season-tab" onclick="clearBrowseRating()">${icon('x')} Clear</button>` : '';
             box.innerHTML = codes.map(btn).join('') + clearBtn;
         }
 
@@ -2113,19 +2166,20 @@
         }
 
         function renderBrowseCards(series) {
-            return series.map(s => `
-                <div class="history-poster clickable" onclick="selectBrowseResult('${escapeJsString(s.id)}')">
-                    <div class="history-poster-img">
-                        <span class="poster-type-badge">${s.contentType === 'movie_listing' ? 'Movie' : 'Series'}</span>
-                        ${libraryIndicator(s)}
-                        ${(s.coverArtUrl || s.thumbnailUrl) && isSafeUrl(s.coverArtUrl || s.thumbnailUrl) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(s.coverArtUrl || s.thumbnailUrl)} alt="" onerror="this.outerHTML='📺'">` : '📺'}
-                    </div>
-                    <div class="history-poster-info">
-                        <div class="history-poster-title" title="${escapeHtmlAttribute(s.title)}">${escapeHtml(s.title)}</div>
-                        <div class="history-poster-meta">${s.contentType === 'movie_listing' ? 'Movie' : s.episodeCount == null ? 'Episode count unavailable' : s.episodeCount === 0 ? 'No episodes currently listed' : `${s.episodeCount} episode(s)`}</div>
-                    </div>
-                </div>
-            `).join('');
+            return series.map(s => {
+                const isMovie = s.contentType === 'movie_listing';
+                return posterCard({
+                    title: s.title,
+                    imageUrl: s.coverArtUrl || s.thumbnailUrl,
+                    onclick: `selectBrowseResult('${escapeJsString(s.id)}')`,
+                    isMovie,
+                    library: libraryIndicator(s),
+                    lines: [isMovie ? 'Movie'
+                        : s.episodeCount == null ? 'Episode count unavailable'
+                        : s.episodeCount === 0 ? 'No episodes currently listed'
+                        : countLabel(s.episodeCount, 'episode')]
+                });
+            }).join('');
         }
 
         function renderNextBrowseBatch() {
@@ -2175,11 +2229,7 @@
             const content = document.getElementById('browse-content');
             if (!content) return;
             if (!series || series.length === 0) {
-                content.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">&#128270;</div>
-                        <div class="empty-state-title">No series found</div>
-                    </div>`;
+                content.innerHTML = emptyState('search', 'No series found');
                 return;
             }
 
@@ -2189,7 +2239,7 @@
                     ${renderBrowseCards(series.slice(0, browseRenderedCount))}
                 </div>
                 ${browseRenderedCount < series.length ? `
-                    <div id="browse-load-more" style="display:flex; justify-content:center; padding:24px 0;">
+                    <div id="browse-load-more">
                         ${typeof window.IntersectionObserver === 'function'
                             ? '<span class="hint">Loading more series...</span>'
                             : `<button class="header-btn" onclick="renderNextBrowseBatch()">
@@ -2224,13 +2274,7 @@
                     if (res.status === 404) {
                         showToast('No episodes are available for this series', 'info');
                         if (listContainer) {
-                            listContainer.innerHTML = `
-                                <div class="empty-state">
-                                    <div class="empty-state-icon">&#9432;</div>
-                                    <div class="empty-state-title">No episodes available</div>
-                                    <div>This Crunchyroll catalog entry has no episodes available for your account or region.</div>
-                                </div>
-                            `;
+                            listContainer.innerHTML = emptyState('info', 'No episodes available', 'This Crunchyroll catalog entry has no episodes available for your account or region.');
                         }
                         return;
                     }
@@ -2240,6 +2284,7 @@
                     
                     if (!result || !result.list) {
                         showToast('No episodes found for this series', 'error');
+                        if (listContainer) listContainer.innerHTML = emptyState('info', 'No episodes found');
                         return;
                     }
                     
@@ -2313,7 +2358,7 @@
                                 } else if (episodeSelection.audioLocale) {
                                     selectedEpisodeDubs.delete(calendarTarget.episodeKey);
                                     selectedEpisodes.delete(calendarTarget.episodeKey);
-                                    showToast(`The calendar-selected audio ${episodeSelection.audioLocale} is not available for this episode`, 'info');
+                                    showToast(`${languageName(episodeSelection.audioLocale)} audio, selected in the calendar, is not available for this episode`, 'info');
                                 }
                                 renderAddEpisodesMultiDub(
                                     addDownloadEpisodeList.filter(ep => ep.id === initialSeasonId)
@@ -2337,13 +2382,8 @@
                     showToast('Failed to load series episodes', 'error');
                     const listContainer = document.getElementById('add-episodes-list');
                     if (listContainer) {
-                        listContainer.innerHTML = `
-                            <div class="empty-state">
-                                <div class="empty-state-icon">❌</div>
-                                <div class="empty-state-title">Failed to load episodes</div>
-                                <div>Please try again</div>
-                            </div>
-                        `;
+                        listContainer.innerHTML = loadFailure('Failed to load episodes',
+                            `selectBrowseResult('${escapeJsString(seriesId)}', ${escapeHtmlAttribute(JSON.stringify(episodeSelection))})`);
                     }
                 }
             }, 100);
@@ -2369,7 +2409,7 @@
                 <div class="page-subtitle">The season's lineup from AniList, matched to Crunchyroll</div>
                 <div class="season-tabs" id="season-tabs">
                     ${seasons.map(([v,l]) => `<button class="season-tab ${seasonalSeason===v?'active':''}" data-season="${v}" onclick="selectSeasonTab('${v}')">${l}</button>`).join('')}
-                    <select class="form-select season-year-select" id="season-year-select" style="margin-left:auto; width:110px;" onchange="selectSeasonYear(this.value)">
+                    <select class="form-select season-year-select" id="season-year-select" aria-label="Year" onchange="selectSeasonYear(this.value)">
                         ${Array.from({length: 6}, (_, i) => { const y = thisYear + 1 - i; return `<option value="${y}" ${y===seasonalYear?'selected':''}>${y}</option>`; }).join('')}
                     </select>
                 </div>
@@ -2400,12 +2440,7 @@
                 renderSeasonalContent(data || []);
             } catch (e) {
                 if (e?.name === 'AbortError' || !seasonalRequestGate.isCurrent(request)) return;
-                content.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">&#10060;</div>
-                        <div class="empty-state-title">Failed to load seasonal anime</div>
-                        <button class="header-btn" onclick="fetchSeasonalSeries()">Retry</button>
-                    </div>`;
+                content.innerHTML = loadFailure('Failed to load seasonal anime', 'fetchSeasonalSeries()');
             } finally {
                 seasonalRequestGate.finish(request);
             }
@@ -2415,59 +2450,55 @@
             const content = document.getElementById('seasonal-content');
             if (!content) return;
             if (!series || series.length === 0) {
-                content.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">&#128270;</div>
-                        <div class="empty-state-title">No seasonal anime found</div>
-                        <div>Try another season or year</div>
-                    </div>`;
+                content.innerHTML = emptyState('search', 'No seasonal anime found', 'Try another season or year');
                 return;
             }
 
             content.innerHTML = `
-                <div class="history-poster-meta" style="margin-bottom:12px;">${series.length} titles</div>
+                <div class="result-line">${countLabel(series.length, 'title')}</div>
                 <div class="history-poster-grid">
-                    ${series.map(s => {
-                        const clickable = s.id && s.id.length;
-                        const img = (s.coverArtUrl || s.thumbnailUrl) && isSafeUrl(s.coverArtUrl || s.thumbnailUrl)
-                            ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(s.coverArtUrl || s.thumbnailUrl)} alt="" onerror="this.outerHTML='📺'">` : '📺';
-                        const sd = fmtSeasonalDate(s.startDate);
-                        const na = fmtNextAir(s);
-                        const metaMain = (s.episodeCount ? `${s.episodeCount} ep` : 'On Crunchyroll') + (sd ? ` · ${sd}` : '');
-                        return `
-                        <div class="history-poster ${clickable ? 'clickable' : ''}" ${clickable
-                            ? `onclick="selectBrowseResult('${escapeJsString(s.id)}')"`
-                            : `title="Not on Crunchyroll yet" style="opacity:.55;"`}>
-                            <div class="history-poster-img"><span class="poster-type-badge">Series</span>${libraryIndicator(s)}${img}</div>
-                            <div class="history-poster-info">
-                                <div class="history-poster-title" title="${escapeHtmlAttribute(s.title)}">${escapeHtml(s.title)}</div>
-                                <div class="history-poster-meta">${metaMain}</div>
-                                ${na ? `<div class="history-poster-meta" style="color:var(--accent);">${na}</div>` : ''}
-                            </div>
-                        </div>`;
-                    }).join('')}
+                    ${series.map(s => posterCard({
+                        title: s.title,
+                        imageUrl: s.coverArtUrl || s.thumbnailUrl,
+                        onclick: s.id ? `selectBrowseResult('${escapeJsString(s.id)}')` : '',
+                        tooltip: s.id ? '' : 'Crunchyroll page not found',
+                        library: libraryIndicator(s),
+                        lines: [
+                            s.episodeCount ? countLabel(s.episodeCount, 'episode') : s.id ? 'On Crunchyroll' : 'No Crunchyroll page',
+                            startDateLabel(s.startDate)
+                        ],
+                        nextAir: s.nextAirUtc
+                            ? `${s.nextEpisodeNumber ? `Ep ${s.nextEpisodeNumber} · ` : ''}${airTimeLabel(s.nextAirUtc)}`
+                            : s.nextEpisodeNumber ? `Next: Ep ${s.nextEpisodeNumber}` : ''
+                    })).join('')}
                 </div>`;
         }
 
-        // Seasonal date helpers.
-        function fmtSeasonalDate(iso) {
-            if (!iso) return '';
-            const d = new Date(iso + 'T00:00:00');
-            if (isNaN(d.getTime())) return '';
-            return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+        function startDateLabel(startDate) {
+            if (!startDate) return '';
+            const date = new Date(`${startDate}T00:00:00`);
+            return `${date > new Date() ? 'Starts' : 'Started'} ${shortDate(date)}`;
         }
-        function fmtNextAir(s) {
-            if (!s.nextEpisodeNumber && !s.nextAirUtc) return '';
-            let out = 'Next: ';
-            if (s.nextEpisodeNumber) out += 'E' + s.nextEpisodeNumber;
-            if (s.nextAirUtc) {
-                const d = new Date(s.nextAirUtc);
-                if (!isNaN(d.getTime())) {
-                    out += (s.nextEpisodeNumber ? ' · ' : '') + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) +
-                        ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                }
-            }
-            return out;
+
+        function shortDate(value) {
+            const date = new Date(value);
+            if (isNaN(date.getTime())) return '';
+            // The year only matters once the month alone could mean another year.
+            const daysAway = Math.abs(date - Date.now()) / 86400000;
+            return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(daysAway > 180 ? { year: 'numeric' } : {}) });
+        }
+
+        // "Today 3:30 AM", "Tomorrow 3:30 AM", "Wed 3:30 AM", or the date when it is further away.
+        function airTimeLabel(value) {
+            const date = new Date(value);
+            if (!value || isNaN(date.getTime())) return '';
+            const midnight = day => new Date(day.getFullYear(), day.getMonth(), day.getDate());
+            const days = Math.round((midnight(date) - midnight(new Date())) / 86400000);
+            const day = days === 0 ? 'Today'
+                : days === 1 ? 'Tomorrow'
+                : days > 1 && days < 7 ? date.toLocaleDateString(undefined, { weekday: 'short' })
+                : shortDate(date);
+            return `${day} ${date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
         }
 
         function escapeHtml(text) {
@@ -2581,21 +2612,6 @@
             scan(document.body);
         }
 
-        function formatDate(dateStr) {
-            if (!dateStr) return 'Unknown';
-            const date = new Date(dateStr);
-            if (isNaN(date.getTime())) return 'Unknown';
-            const now = new Date();
-            const diff = date - now;
-            const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-            
-            if (days === 0) return 'Today';
-            if (days === 1) return 'Tomorrow';
-            if (days > 1 && days < 7) return `In ${days} days`;
-            if (days < 0) return 'Aired';
-            return date.toLocaleDateString();
-        }
-
         function showSeriesEpisodesModal(seriesId, seriesTitle) {
             const modalTitle = document.getElementById('modal-title');
             if (modalTitle) modalTitle.textContent = seriesTitle;
@@ -2610,37 +2626,33 @@
             `;
             modalFooter.innerHTML = `
                 <button class="header-btn" onclick="closeModal()">Close</button>
-                <button class="header-btn primary" onclick="searchSeriesById('${escapeJsString(seriesId)}')">Search Series</button>
+                <button class="header-btn primary" onclick="searchSeriesById('${escapeJsString(seriesId)}')">Open series</button>
             `;
             modal.classList.add('active');
-            
-            // Fetch and show episodes
+            const loadingMessage = modalBody.firstElementChild;
+
             (async () => {
                 try {
                     const res = await fetch(`/api/v1/series/${encodeURIComponent(seriesId)}/episodes`);
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     const episodes = await res.json();
-                    const modalBody = document.getElementById('modal-body');
-                    if (modalBody) modalBody.innerHTML = `
-                        <div style="max-height: 400px; overflow-y: auto;">
+                    // Another dialog may have replaced this one while the episodes were loading.
+                    if (!loadingMessage.isConnected) return;
+                    modalBody.innerHTML = `
+                        <div class="row-list">
                             ${(episodes || []).slice(0, 10).map(ep => `
-                                <div style="padding: 10px; border-bottom: 1px solid var(--border-color); display: flex; justify-content: space-between; align-items: center;">
-                                    <div>
-                                        <div style="font-weight: 500;">Episode ${escapeHtml(ep.episodeNumber || '?')}</div>
+                                <div class="row-item">
+                                    <div class="row-text">
+                                        <div class="row-title">Episode ${escapeHtml(ep.episodeNumber || '?')}</div>
                                         <div class="hint">${escapeHtml(ep.title || 'Unknown')}</div>
                                     </div>
-                                    <button class="header-btn" onclick="addEpisodeToQueueWithDetails('${escapeJsString(ep.id)}', '${escapeJsString(ep.title || '')}', '${escapeJsString(seriesTitle)}')">Add</button>
+                                    <button class="header-btn" onclick="addEpisodeToQueueWithDetails('${escapeJsString(ep.id)}', '${escapeJsString(ep.title || '')}', '${escapeJsString(seriesTitle)}')">${icon('plus')} Add</button>
                                 </div>
                             `).join('')}
                         </div>
                     `;
                 } catch (e) {
-                    const modalBody = document.getElementById('modal-body');
-                    if (modalBody) modalBody.innerHTML = `
-                        <div class="empty-state">
-                            <div class="empty-state-title">Failed to load episodes</div>
-                        </div>
-                    `;
+                    if (loadingMessage.isConnected) modalBody.innerHTML = emptyState('error', 'Failed to load episodes');
                 }
             })();
         }
@@ -2676,49 +2688,39 @@
                 <div class="page-title">History</div>
                 <div class="page-subtitle">Download history and tracked series</div>
                 <div class="history-toolbar">
-                    <button class="toolbar-btn" onclick="refreshHistory()">
-                        <span class="icon">&#128260;</span>
-                        <span>Refresh Filtered</span>
-                    </button>
-                    <button class="toolbar-btn" onclick="addMissingToQueue()">
-                        <span class="icon">&#128229;</span>
-                        <span>Add To Queue</span>
-                    </button>
-                    <div class="history-filter" style="position:relative; margin-left:8px;">
-                        <div class="header-search w-220" onclick="openHistorySearchPopup()">
-                            <span>&#128269;</span>
-                            <input type="text" id="history-search-input" placeholder="Filter history..." 
-                                   value="${escapeHtmlAttribute(historySearchQuery)}" 
-                                   oninput="onHistorySearchInput(this.value)" 
+                    <div class="history-filter">
+                        <div class="search-field" onclick="openHistorySearchPopup()">
+                            ${icon('search')}
+                            <input type="text" id="history-search-input" placeholder="Filter history..." aria-label="Filter history"
+                                   value="${escapeHtmlAttribute(historySearchQuery)}"
+                                   oninput="onHistorySearchInput(this.value)"
                                    onfocus="openHistorySearchPopup()"
                                    onkeydown="if(event.key==='Escape'){closeHistorySearchPopup();this.blur();}">
                             ${historySearchQuery && !historySearchPopupOpen ? '<div class="search-active-dot"></div>' : ''}
                         </div>
                         <div class="search-popup" id="history-search-popup" style="display:none;"></div>
                     </div>
-                    <!-- Download mode toggles hidden - not yet wired to queue logic -->
-                    <button class="toolbar-btn" id="btn-sonarr-menu" onclick="openSonarrMenu(event)">
-                        <span class="icon">&#127758;</span>
-                        <span>Sonarr</span>
+                    <button class="header-btn" onclick="refreshHistory()" title="Check Crunchyroll again for the series shown below">
+                        ${icon('refresh')} Refresh
                     </button>
-                    <div class="history-view-toggle" style="margin-left:auto; display:flex; gap:5px;">
-                        <button class="toolbar-btn ${historyViewMode === 'poster' ? 'active' : ''}" onclick="setHistoryView('poster')">
-                            <span class="icon">&#9645;</span>
-                            <span>Poster</span>
+                    <button class="header-btn" onclick="addMissingToQueue()" title="Queue every missing episode across all series">
+                        ${icon('download')} Add missing
+                    </button>
+                    <button class="header-btn" onclick="openSonarrMenu(event)" aria-haspopup="true">
+                        ${icon('link')} Sonarr
+                    </button>
+                    <button class="header-btn" onclick="showHistoryMaintenanceMenu(event)" aria-haspopup="true">
+                        ${icon('wrench')} Maintain
+                    </button>
+                    <div class="history-view-options">
+                        <button class="header-btn" onclick="toggleSortMenu(event)" aria-haspopup="true">
+                            ${icon('sort')} Sort
                         </button>
-                        <button class="toolbar-btn ${historyViewMode === 'table' ? 'active' : ''}" onclick="setHistoryView('table')">
-                            <span class="icon">&#9776;</span>
-                            <span>Table</span>
-                        </button>
+                        <div class="segmented" role="group" aria-label="History view">
+                            ${[['poster', 'grid', 'Posters'], ['table', 'list', 'Table']].map(([mode, iconName, label]) =>
+                                `<button data-history-view="${mode}" class="${historyViewMode === mode ? 'active' : ''}" aria-pressed="${historyViewMode === mode}" onclick="setHistoryView('${mode}')">${icon(iconName)} ${label}</button>`).join('')}
+                        </div>
                     </div>
-                    <button class="toolbar-btn" onclick="toggleSortMenu(event)">
-                        <span class="icon">&#8645;</span>
-                        <span>Sort</span>
-                    </button>
-                    <button class="toolbar-btn" onclick="showHistoryMaintenanceMenu(event)">
-                        <span class="icon">&#128295;</span>
-                        <span>Maintain</span>
-                    </button>
                 </div>
                 <div id="history-status" class="history-status" role="status"></div>
                 <div id="history-content">
@@ -2744,8 +2746,9 @@
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     const data = await res.json();
                     if (!historyRequestGate.isCurrent(request)) return;
-                    const changed = !historyLoaded || JSON.stringify(historyData) !== JSON.stringify(data || []);
-                    historyData = data || [];
+                    const series = sortedHistory(data || []);
+                    const changed = !historyLoaded || JSON.stringify(historyData) !== JSON.stringify(series);
+                    historyData = series;
                     historyLoaded = true;
                     // Same endpoint feeds the series-detail modal - keep its cache fresh
                     historyRichData = historyData;
@@ -2767,11 +2770,7 @@
                         return;
                     }
                     const el = document.getElementById('history-content');
-                    if (el) el.innerHTML = `
-                        <div class="empty-state">
-                            <div class="empty-state-icon">&#10060;</div>
-                            <div class="empty-state-title">Failed to load history</div>
-                        </div>`;
+                    if (el) el.innerHTML = loadFailure('Failed to load history', 'fetchHistoryData()');
                 } finally {
                     if (historyRequestGate.isCurrent(request)) historyRequest = null;
                 }
@@ -2790,11 +2789,21 @@
                     : '';
         }
 
+        function sonarrFileCount(series) {
+            return (series.seasons || []).reduce((total, season) => total + (season.episodes || []).filter(episode => episode.sonarrHasFile).length, 0);
+        }
+
         function historySonarrSummary(series) {
             if (!series.sonarrSeriesId) return '';
             if (series.sonarrStatusUnavailable) return 'Sonarr status unavailable';
-            const count = (series.seasons || []).reduce((total, season) => total + (season.episodes || []).filter(episode => episode.sonarrHasFile).length, 0);
-            return `${count} in Sonarr`;
+            return `${sonarrFileCount(series)} in Sonarr`;
+        }
+
+        // Sonarr files are already part of the progress count unless Count Sonarr is switched off.
+        function historyProgressText(series) {
+            const separate = config?.history?.countSonarr === false || series.sonarrStatusUnavailable;
+            return [`${seriesHaveCount(series)} of ${countLabel(seriesTotalCount(series), 'episode')}`, separate ? historySonarrSummary(series) : '']
+                .filter(Boolean).join(' · ');
         }
 
         function renderHistoryContent() {
@@ -2803,34 +2812,25 @@
             const filteredData = getFilteredHistoryData();
             
             if (filteredData.length === 0) {
-                content.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">&#128218;</div>
-                        <div class="empty-state-title">${historyData.length === 0 ? 'No history yet' : 'No matches found'}</div>
-                        <div>${historyData.length === 0 ? 'Completed downloads will appear here' : 'Try a different search term'}</div>
-                    </div>`;
+                content.innerHTML = historyData.length === 0
+                    ? emptyState('library', 'No history yet', 'Completed downloads will appear here')
+                    : emptyState('search', 'No matches found', 'Try a different search term');
                 return;
             }
 
             if (historyViewMode === 'poster') {
-                content.innerHTML = '<div class="history-poster-grid">' + filteredData.map(item => `
-                    <div class="history-poster ${item.sonarrSeriesId ? 'sonarr-matched' : 'sonarr-unmatched'} clickable" onclick="showHistorySeriesDetail('${escapeJsString(item.seriesId)}')">
-                        <div class="history-poster-img">
-                            <span class="poster-type-badge">Series</span>
-                            ${item.thumbnailImageUrl && isSafeUrl(item.thumbnailImageUrl) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(item.thumbnailImageUrl)} alt="" onerror="this.outerHTML='📺'">` : '📺'}
-                            ${item.hasNewEpisodes ? `<div class="history-poster-badge">New</div>` : ''}
-                            ${item.sonarrSeriesId ? '<span class="sonarr-match-badge sonarr-poster-badge">Sonarr</span>' : ''}
-                        </div>
-                        <div class="history-poster-info">
-                                <div class="history-poster-title" title="${escapeHtmlAttribute(item.seriesTitle || '')}">${escapeHtml(item.seriesTitle) || 'Unknown'}</div>
-                            <div class="history-poster-meta">${escapeHtml(item.sonarrNextAirDate || '')}</div>
-                            <div class="history-poster-meta" style="font-size:0.7em; margin-top:4px;">
-                                ${seriesHaveCount(item)} / ${seriesTotalCount(item)} available
-                                <div>${historySonarrSummary(item)}</div>
-                            </div>
-                        </div>
-                    </div>
-                `).join('') + '</div>';
+                content.innerHTML = '<div class="history-poster-grid">' + filteredData.map(item => {
+                    const sonarrFiles = sonarrFileCount(item);
+                    return posterCard({
+                        title: item.seriesTitle || 'Unknown',
+                        imageUrl: item.thumbnailImageUrl,
+                        onclick: `showHistorySeriesDetail('${escapeJsString(item.seriesId)}')`,
+                        flag: item.hasNewEpisodes ? 'New' : '',
+                        library: item.sonarrSeriesId ? sonarrBadge(sonarrFiles ? 'In Sonarr' : 'Tracked in Sonarr', historySonarrSummary(item), sonarrFiles > 0) : '',
+                        lines: [historyProgressText(item)],
+                        nextAir: item.sonarrNextAirDate
+                    });
+                }).join('') + '</div>';
             } else {
                 content.innerHTML = `
                     <div class="history-table">
@@ -2841,30 +2841,31 @@
                                     <th>Status</th>
                                     <th>Sonarr</th>
                                     <th>Progress</th>
-                                    <th>New</th>
-                                    <th>Actions</th>
+                                    <th><span class="visually-hidden">Actions</span></th>
                                 </tr>
                             </thead>
                             <tbody>
-                                ${filteredData.map(item => `
-                                    <tr class="${item.sonarrSeriesId ? 'sonarr-matched' : 'sonarr-unmatched'} clickable" onclick="showHistorySeriesDetail('${escapeJsString(item.seriesId)}')">
-                                        <td>
-                                            <strong>${escapeHtml(item.seriesTitle) || 'Unknown'}</strong>
-                                            ${item.sonarrSeriesId ? '<span class="sonarr-match-badge">Sonarr</span>' : ''}
-                                            <br><small style="color:var(--text-secondary);">${item.seriesDescription ? escapeHtml(item.seriesDescription.substring(0, 80)) + '...' : ''}</small>
+                                ${filteredData.map(item => {
+                                    const id = escapeJsString(item.seriesId);
+                                    const action = (handler, iconName, title) =>
+                                        `<button class="btn-icon" onclick="event.stopPropagation(); ${handler}('${id}')" title="${title}" aria-label="${title}">${icon(iconName)}</button>`;
+                                    return `
+                                    <tr class="clickable" onclick="showHistorySeriesDetail('${id}')">
+                                        <td data-label="Series">
+                                            <div class="table-title">${escapeHtml(item.seriesTitle) || 'Unknown'}${item.hasNewEpisodes ? ' <span class="badge badge-new">New</span>' : ''}</div>
+                                            ${item.seriesDescription ? `<div class="table-desc">${escapeHtml(item.seriesDescription)}</div>` : ''}
                                         </td>
-                                        <td>${getHistoryStatusBadge(item)}</td>
-                                        <td>${item.sonarrSeriesId ? `${historySonarrSummary(item)}<br><small>${escapeHtml(item.sonarrSlugTitle) || 'Matched'}</small>` : '—'}</td>
-                                        <td>${seriesHaveCount(item)} / ${seriesTotalCount(item)}</td>
-                                        <td>${item.hasNewEpisodes ? '✓' : '—'}</td>
-                                        <td>
-                                            <button class="btn-icon" onclick="event.stopPropagation(); refreshSeries('${escapeJsString(item.seriesId)}')">&#128260;</button>
-                                            <button class="btn-icon" onclick="event.stopPropagation(); downloadSeries('${escapeJsString(item.seriesId)}')">&#9660;</button>
-                                            ${item.sonarrSeriesId ? `<button class="btn-icon" onclick="event.stopPropagation(); matchEpisodesForSeries('${escapeJsString(item.seriesId)}')" title="Rematch episodes">&#128260;</button>` : ''}
-                                            <button class="btn-icon" onclick="event.stopPropagation(); showSeriesSettingsOverride('${escapeJsString(item.seriesId)}')" title="Settings">&#9881;</button>
+                                        <td data-label="Status">${getHistoryStatusBadge(item)}</td>
+                                        <td data-label="Sonarr" title="${escapeHtmlAttribute(item.sonarrSlugTitle || '')}">${historySonarrSummary(item) || '<span class="hint">Not matched</span>'}</td>
+                                        <td data-label="Progress">${seriesHaveCount(item)} / ${seriesTotalCount(item)}</td>
+                                        <td class="table-actions">
+                                            ${action('refreshSeries', 'refresh', 'Refresh from Crunchyroll')}
+                                            ${action('downloadSeries', 'download', 'Download missing episodes')}
+                                            ${item.sonarrSeriesId ? action('matchEpisodesForSeries', 'link', 'Match episodes with Sonarr again') : ''}
+                                            ${action('showSeriesSettingsOverride', 'sliders', 'Series settings')}
                                         </td>
-                                    </tr>
-                                `).join('')}
+                                    </tr>`;
+                                }).join('')}
                             </tbody>
                         </table>
                     </div>`;
@@ -2873,6 +2874,11 @@
 
         function setHistoryView(mode) {
             historyViewMode = mode;
+            document.querySelectorAll('[data-history-view]').forEach(button => {
+                const active = button.dataset.historyView === mode;
+                button.classList.toggle('active', active);
+                button.setAttribute('aria-pressed', active);
+            });
             renderHistoryContent();
         }
 
@@ -2882,22 +2888,16 @@
                 <div class="page-title">Account</div>
                 <div class="page-subtitle">Crunchyroll account details</div>
                 <div class="account-container">
-                    <div class="account-avatar" id="account-avatar">
-                        <span>&#128100;</span>
-                    </div>
+                    <div class="account-avatar" id="account-avatar">${icon('user')}</div>
                     <div class="account-name" id="account-name">Not logged in</div>
                     <div class="account-subscription" id="account-subscription">-</div>
-                    <div style="display:flex; gap:15px; margin-bottom:20px;">
-                        <button class="header-btn primary" id="btn-login" onclick="showLoginModal()">Login</button>
-                        <button class="header-btn" id="btn-logout" onclick="logout()" style="display:none;">Logout</button>
+                    <div class="button-row">
+                        <button class="header-btn primary" id="btn-login" onclick="showLoginModal()">Log in</button>
+                        <button class="header-btn" id="btn-logout" onclick="logout()" style="display:none;">Log out</button>
                     </div>
-                    <div id="profile-section" style="width:100%; max-width:400px; display:none;">
-                        <div class="card">
-                            <div class="card-header">
-                                <div class="card-title">Profiles</div>
-                            </div>
-                            <div id="profile-list"></div>
-                        </div>
+                    <div id="profile-section" class="card account-profiles" style="display:none;">
+                        <div class="card-title">Profiles</div>
+                        <div id="profile-list" class="row-list"></div>
                     </div>
                 </div>
             `;
@@ -2921,28 +2921,24 @@
                 if (authStatus.isAuthenticated) {
                     if (nameEl) nameEl.textContent = authStatus.username || 'User';
                     if (subEl) { subEl.textContent = authStatus.hasPremium ? 'Premium' : 'Free'; subEl.title = ''; }
-                    if (avatarEl) { const au = resolveAvatarUrl(authStatus.avatar); avatarEl.innerHTML = au && isSafeUrl(au) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(au)} alt="" onerror="this.outerHTML='<span>&#128100;</span>'">` : '<span>&#128100;</span>'; }
+                    if (avatarEl) avatarEl.innerHTML = artwork(resolveAvatarUrl(authStatus.avatar), 'user');
                     if (loginBtn) loginBtn.style.display = 'none';
-                    if (logoutBtn) logoutBtn.style.display = 'inline-block';
+                    if (logoutBtn) logoutBtn.style.display = '';
                     
                     // Render profiles
                     const profiles = authStatus.multiProfile || [];
                     if (profiles.length > 1 && profileSection && profileList) {
                         profileSection.style.display = 'block';
                         profileList.innerHTML = profiles.map(p => `
-                            <div style="display:flex; align-items:center; justify-content:space-between; padding:10px; border-bottom:1px solid var(--border-color); ${p.isSelected ? 'background:var(--accent-softer);' : ''}">
-                                <div style="display:flex; align-items:center; gap:10px;">
-                                    <div style="width:32px; height:32px; border-radius:50%; background:var(--bg-tertiary); display:flex; align-items:center; justify-content:center; font-size:0.8em;">
-                                        ${p.profileName ? escapeHtml(p.profileName.charAt(0).toUpperCase()) : '?'}
-                                    </div>
-                                    <div>
-                                        <div style="font-weight:500;">${escapeHtml(p.profileName) || 'Unknown'}</div>
-                                        <div style="font-size:0.8em; color:var(--text-secondary);">${escapeHtml(p.username || '')}</div>
-                                    </div>
+                            <div class="row-item ${p.isSelected ? 'selected' : ''}">
+                                <div class="profile-initial">${p.profileName ? escapeHtml(p.profileName.charAt(0).toUpperCase()) : '?'}</div>
+                                <div class="row-text">
+                                    <div class="row-title">${escapeHtml(p.profileName) || 'Unknown'}</div>
+                                    <div class="hint">${escapeHtml(p.username || '')}</div>
                                 </div>
                                 ${p.isSelected
-                                    ? '<span style="color:var(--accent-orange); font-size:0.85em; font-weight:600;">Active</span>'
-                                    : `<button class="btn-icon" onclick="switchProfile('${escapeJsString(p.profileId || '')}', ${p.isPinProtected ? 'true' : 'false'})" ${(!p.canSwitch || !p.profileId) ? 'disabled' : ''}>${p.isPinProtected ? '&#128274; ' : ''}Switch</button>`
+                                    ? '<span class="badge badge-downloading">Active</span>'
+                                    : `<button class="header-btn" onclick="switchProfile('${escapeJsString(p.profileId || '')}', ${p.isPinProtected ? 'true' : 'false'})" ${(!p.canSwitch || !p.profileId) ? 'disabled' : ''}>${p.isPinProtected ? icon('lock') : ''} Switch</button>`
                                 }
                             </div>
                         `).join('');
@@ -2954,15 +2950,15 @@
                     // uses a guest session meanwhile. Logging in again or out both stay available.
                     if (nameEl) nameEl.textContent = (authStatus.username && authStatus.username !== '???') ? authStatus.username : 'Saved login';
                     if (subEl) { subEl.textContent = 'Login not refreshing - retrying'; subEl.title = authStatus.sessionError; }
-                    if (avatarEl) avatarEl.innerHTML = '<span>&#128100;</span>';
-                    if (loginBtn) loginBtn.style.display = 'inline-block';
-                    if (logoutBtn) logoutBtn.style.display = 'inline-block';
+                    if (avatarEl) avatarEl.innerHTML = icon('user');
+                    if (loginBtn) loginBtn.style.display = '';
+                    if (logoutBtn) logoutBtn.style.display = '';
                     if (profileSection) profileSection.style.display = 'none';
                 } else {
                     if (nameEl) nameEl.textContent = 'Not logged in';
                     if (subEl) { subEl.textContent = 'Anonymous mode'; subEl.title = ''; }
-                    if (avatarEl) avatarEl.innerHTML = '<span>&#128100;</span>';
-                    if (loginBtn) loginBtn.style.display = 'inline-block';
+                    if (avatarEl) avatarEl.innerHTML = icon('user');
+                    if (loginBtn) loginBtn.style.display = '';
                     if (logoutBtn) logoutBtn.style.display = 'none';
                     if (profileSection) profileSection.style.display = 'none';
                 }
@@ -3001,7 +2997,7 @@
             const modalBody = document.getElementById('modal-body');
             const modalFooter = document.getElementById('modal-footer');
             const modalEl = document.getElementById('modal');
-            if (modalTitle) modalTitle.textContent = 'Login to Crunchyroll';
+            if (modalTitle) modalTitle.textContent = 'Log in to Crunchyroll';
             if (modalBody) modalBody.innerHTML = `
                 <div class="form-group">
                     <label class="form-label">Email</label>
@@ -3009,18 +3005,16 @@
                 </div>
                 <div class="form-group">
                     <label class="form-label">Password</label>
-                    <div style="display:flex;gap:8px;">
-                        <input type="password" class="form-input" id="login-password" placeholder="Password" style="flex:1;" onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin();}">
-                        <button type="button" class="btn-icon" onclick="togglePasswordVisibility()" title="Show/Hide Password">
-                            <span id="password-toggle-icon">&#128065;</span>
-                        </button>
+                    <div class="input-row">
+                        <input type="password" class="form-input" id="login-password" placeholder="Password" onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin();}">
+                        <button type="button" class="btn-icon" id="password-toggle" onclick="togglePasswordVisibility()" title="Show password" aria-label="Show password">${icon('eye')}</button>
                     </div>
                 </div>
-                <div id="login-error" style="color:var(--accent-red);font-size:0.9em;margin-top:10px;display:none;"></div>
+                <div id="login-error" class="text-error" role="alert" style="display:none;"></div>
             `;
             if (modalFooter) modalFooter.innerHTML = `
                 <button class="header-btn" onclick="closeModal()">Cancel</button>
-                <button class="header-btn primary" id="login-btn" onclick="doLogin()">Login</button>
+                <button class="header-btn primary" id="login-btn" onclick="doLogin()">Log in</button>
             `;
             if (modalEl) modalEl.classList.add('active');
             // Focus email field
@@ -3029,15 +3023,13 @@
 
         function togglePasswordVisibility() {
             const pwInput = document.getElementById('login-password');
-            const icon = document.getElementById('password-toggle-icon');
-            if (!pwInput) return;
-            if (pwInput.type === 'password') {
-                pwInput.type = 'text';
-                if (icon) icon.textContent = '🙈';
-            } else {
-                pwInput.type = 'password';
-                if (icon) icon.textContent = '👁';
-            }
+            const toggle = document.getElementById('password-toggle');
+            if (!pwInput || !toggle) return;
+            const show = pwInput.type === 'password';
+            pwInput.type = show ? 'text' : 'password';
+            toggle.innerHTML = icon(show ? 'eyeOff' : 'eye');
+            toggle.title = show ? 'Hide password' : 'Show password';
+            toggle.setAttribute('aria-label', toggle.title);
         }
 
         function validateEmail(email) {
@@ -3097,7 +3089,7 @@
             } finally {
                 if (loginBtn) {
                     loginBtn.disabled = false;
-                    loginBtn.textContent = 'Login';
+                    loginBtn.textContent = 'Log in';
                 }
             }
         }
@@ -3151,6 +3143,10 @@
             {value:'ta-IN',label:'Tamil'},{value:'te-IN',label:'Telugu'}
         ];
 
+        function languageName(locale) {
+            return LANG_OPTIONS.find(option => option.value === locale)?.label || locale;
+        }
+
         // Calendar language codes match Crunchyroll simulcast calendar filter keys
         const CALENDAR_LANG_OPTIONS = [
             {value:'en-us', label:'English (US)'},
@@ -3203,7 +3199,7 @@
             const useDefault = document.getElementById('setting-stream-use-default' + (endpointNum===2?'-2':''))?.checked ?? true;
             const fields = document.querySelectorAll('.stream-field-' + endpointNum);
             fields.forEach(f => {
-                f.style.opacity = useDefault ? '0.5' : '1';
+                f.classList.toggle('is-disabled', useDefault);
                 const input = f.querySelector('input');
                 if (input) input.disabled = useDefault;
             });
@@ -3227,11 +3223,18 @@
             const el = document.getElementById(id);
             return el ? Array.from(el.selectedOptions).map(o => o.value) : [];
         }
+        function listInputRow(placeholder, value = '') {
+            return `<div class="list-row"><input type="text" class="form-input list-item" value="${escapeHtmlAttribute(value)}" placeholder="${escapeHtmlAttribute(placeholder)}"><button type="button" class="btn-icon danger" title="Remove" aria-label="Remove" onclick="removeListInputRow(this)">${icon('trash')}</button></div>`;
+        }
         function renderListInput(id, items, placeholder) {
-            const vals = items || [];
-            return `<div class="list-input" id="${id}">` +
-                vals.map((v,i) => `<div class="list-row"><input type="text" class="form-input list-item" value="${escapeHtmlAttribute(v||'')}" placeholder="${escapeHtmlAttribute(placeholder||'')}"><button class="header-btn" onclick="this.parentElement.remove()">Remove</button></div>`).join('') +
-                `<button class="header-btn" onclick="const d=document.getElementById('${escapeJsString(id)}');const r=document.createElement('div');r.className='list-row';r.innerHTML='<input type=\\'text\\' class=\\'form-input list-item\\' placeholder=\\'${escapeHtmlAttribute(placeholder||'') || ''}\\'><button class=\\'header-btn\\' onclick=\\'this.parentElement.remove()\\'>Remove</button>';d.insertBefore(r,d.lastElementChild)">Add</button></div>`;
+            return `<div class="list-input" id="${id}">${(items || []).map(value => listInputRow(placeholder, value || '')).join('')}
+                <button type="button" class="header-btn" onclick="this.insertAdjacentHTML('beforebegin', listInputRow('${escapeJsString(placeholder)}'))">${icon('plus')} Add option</button></div>`;
+        }
+        function removeListInputRow(button) {
+            const list = button.closest('.list-input');
+            button.closest('.list-row').remove();
+            // Removing a row fires no input event, so tell the autosave listener about it.
+            list.dispatchEvent(new Event('change', { bubbles: true }));
         }
         function getListInput(id) {
             const el = document.getElementById(id);
@@ -3271,10 +3274,10 @@
                 <div id="settings-content">
                     <div class="loading"><div class="spinner"></div>Loading settings...</div>
                 </div>
-                <div class="settings-footer" style="margin-top:20px; display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
-                    <span class="setting-desc" id="autosave-hint">Changes are saved automatically</span>
-                    <button class="header-btn" onclick="resetCurrentTab()" title="Reset only the settings on this tab to their defaults">Reset Tab to Default</button>
-                    <button class="header-btn" onclick="resetAllSettings()" title="Reset every setting to default (keeps you logged in)" style="margin-left:auto; color:var(--accent-orange);">Reset ALL Settings</button>
+                <div class="settings-footer">
+                    <span class="hint" id="autosave-hint">Changes are saved automatically</span>
+                    <button class="header-btn" onclick="resetCurrentTab()" title="Reset only the settings on this tab to their defaults">Reset tab to default</button>
+                    <button class="header-btn danger" onclick="resetAllSettings()" title="Reset every setting to default (keeps you logged in)">Reset all settings</button>
                 </div>
             `;
             fetchConfig().then(() => { renderSettingsTab(); attachSettingsAutoSave(); });
@@ -3332,7 +3335,7 @@
                 const state = await schedulerRequest();
                 document.querySelectorAll('[data-schedule-series]').forEach(button => {
                     const sub = state.subscriptions.find(s => s.seriesId === button.dataset.scheduleSeries);
-                    button.textContent = sub?.enabled ? 'Scheduled · Pause' : sub ? 'Resume schedule' : 'Schedule new episodes';
+                    button.textContent = sub?.enabled ? 'Pause schedule' : sub ? 'Resume schedule' : 'Schedule new episodes';
                     button.disabled = false;
                 });
             } catch (e) { showToast(e.message, 'error'); }
@@ -3412,7 +3415,7 @@
         function schedulerStatusText(state) {
             const status = !state.historyEnabled ? 'History is disabled. Enable it in Settings → History.'
                 : !state.enabled ? 'Scheduler paused.' : state.isRunning ? 'Checking releases…'
-                : state.nextRun ? 'Next check: ' + new Date(state.nextRun).toLocaleString() : 'No active subscriptions.';
+                : state.nextRun ? 'Next check: ' + new Date(state.nextRun).toLocaleString() + '.' : 'No active subscriptions.';
             return status + (state.canDownload ? (state.destination === 'sonarr' ? ' New episodes will be requested from Sonarr.' : '') : ' Enable Sonarr requests or sign in with Premium.')
                 + (state.destination === 'sonarr' ? '' : state.autoDownload ? ' Queued downloads start automatically.'
                     : ' Enable Settings → Queue → Auto Download to start queued episodes automatically.');
@@ -3424,22 +3427,42 @@
                 const state = await schedulerRequest();
                 if (!content || settingsTab !== 'scheduler') return;
                 content.innerHTML = `<div class="settings-section">
-                    <div class="settings-section-header"><span class="settings-section-title">Scheduled new episodes</span></div>
+                    <div class="settings-section-header"><span class="settings-section-title">Scheduled New Episodes</span></div>
                     <div class="settings-section-body">
-                        <p>Open a series from Browse, Search or History and choose <strong>Schedule new episodes</strong>. Only episodes released after you subscribe are added; use <strong>Download missing</strong> to also queue older episodes that have no file. Series and season language settings apply; existing Sonarr files are skipped.</p>
-                        <div class="setting-row"><div><div class="setting-label">Enable scheduler</div><div class="setting-desc">Pause or resume checks for all subscriptions.</div></div><label class="toggle-switch"><input id="setting-scheduler-enabled" type="checkbox" ${state.enabled ? 'checked' : ''}><span class="toggle-slider"></span></label></div>
-                        <div class="setting-row"><div><div class="setting-label">Check every (minutes)</div><div class="setting-desc">New releases enter the queue at the next check. Default: 15 minutes.</div></div><input class="form-input w-100" id="setting-scheduler-interval" type="number" min="1" max="1440" value="${state.intervalMinutes}"></div>
-                        <div class="setting-row"><div><div class="setting-label">Automatically add new shows</div><div class="setting-desc">When a new series releases its first episode with one of the audio languages below, schedule it with that audio and send it to Sonarr. Only shows that premiere after you turn this on are added.</div></div><label class="toggle-switch"><input id="setting-scheduler-autoadd" type="checkbox" ${state.autoAddNewSeries ? 'checked' : ''}><span class="toggle-slider"></span></label></div>
-                        <div class="setting-row"><div><div class="setting-label">Audio (dub) for new shows</div><div class="setting-desc">The spoken language a new show must premiere in, for example English for English dubs or Japanese for the original audio. Hold Ctrl or Cmd to choose more than one.</div></div><select class="form-select" id="setting-scheduler-autoadd-langs" multiple style="min-width:180px; min-height:80px;">${LANG_OPTIONS.map(o => `<option value="${escapeHtmlAttribute(o.value)}" ${(state.autoAddLanguages || []).includes(o.value) ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select></div>
-                        <div class="setting-row"><div><div class="setting-label">Subtitles for new shows</div><div class="setting-desc">Subtitles to download with these shows, for example English with Japanese audio. Leave none selected to use the Softsubs Languages setting.</div></div><select class="form-select" id="setting-scheduler-autoadd-subs" multiple style="min-width:180px; min-height:80px;">${LANG_OPTIONS.map(o => `<option value="${escapeHtmlAttribute(o.value)}" ${(state.autoAddSubtitles || []).includes(o.value) ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select></div>
-                        <p role="status" id="scheduler-summary">${escapeHtml(schedulerStatusText(state))}</p>
-                        ${state.lastRun ? `<p class="setting-desc">Last check: ${escapeHtml(new Date(state.lastRun).toLocaleString())} · ${state.lastQueuedCount} added to queue</p>` : ''}
-                        ${state.lastRunSummary?.autoAdded?.length ? `<p class="setting-desc">New shows added: ${state.lastRunSummary.autoAdded.map(title => escapeHtml(title)).join(', ')}</p>` : ''}
-                        ${state.lastRunSummary?.autoAddError ? `<p role="alert">${escapeHtml(state.lastRunSummary.autoAddError)}</p>` : ''}
-                        ${state.lastRunSummary?.shows?.length ? `<ul class="setting-desc">${state.lastRunSummary.shows.map(show => `<li${show.error ? ' role="alert"' : ''}><strong>${escapeHtml(show.title)}</strong>: ${escapeHtml(schedulerShowLine(show))}</li>`).join('')}</ul>` : ''}
-                        ${state.lastError ? `<p role="alert">${escapeHtml(state.lastError)}</p>` : ''}
-                        <button class="header-btn" id="btn-scheduler-run" onclick="triggerScheduler()">Run now</button>
-                        <div>${state.subscriptions.map(sub => `<div class="setting-row"><div>${escapeHtml(sub.title)}</div><div style="display:flex;gap:8px"><button class="header-btn" data-schedule-series="${escapeHtmlAttribute(sub.seriesId)}" onclick="toggleSeriesSchedule(this)">${sub.enabled ? 'Scheduled · Pause' : 'Resume schedule'}</button><button class="header-btn" data-backfill-series="${escapeHtmlAttribute(sub.seriesId)}" data-title="${escapeHtmlAttribute(sub.title)}" onclick="backfillSeriesSchedule(this)" title="Queue released episodes that have no file yet">Download missing</button><button class="header-btn" onclick="removeSeriesSchedule('${escapeJsString(sub.seriesId)}')">Remove</button></div></div>`).join('') || '<p>No series scheduled yet.</p>'}</div>
+                        <p class="setting-note">Open a series from Browse, Search or History and choose <strong>Schedule new episodes</strong>. Only episodes released after you subscribe are added; use <strong>Download missing</strong> to also queue older episodes that have no file. Series and season language settings apply; existing Sonarr files are skipped.</p>
+                        <div class="setting-row"><div><div class="setting-label">Enable Scheduler</div><div class="setting-desc">Pause or resume checks for all subscriptions.</div></div><label class="toggle-switch"><input id="setting-scheduler-enabled" type="checkbox" ${state.enabled ? 'checked' : ''}><span class="toggle-slider"></span></label></div>
+                        <div class="setting-row"><div><div class="setting-label">Check Every (minutes)</div><div class="setting-desc">New releases enter the queue at the next check. Default: 15 minutes.</div></div><input class="form-input" id="setting-scheduler-interval" type="number" min="1" max="1440" value="${state.intervalMinutes}"></div>
+                        <div class="setting-row"><div><div class="setting-label">Automatically Add New Shows</div><div class="setting-desc">When a new series releases its first episode with one of the audio languages below, schedule it with that audio and send it to Sonarr. Only shows that premiere after you turn this on are added.</div></div><label class="toggle-switch"><input id="setting-scheduler-autoadd" type="checkbox" ${state.autoAddNewSeries ? 'checked' : ''}><span class="toggle-slider"></span></label></div>
+                        <div class="setting-row"><div><div class="setting-label">Audio (Dub) for New Shows</div><div class="setting-desc">The spoken language a new show must premiere in, for example English for English dubs or Japanese for the original audio. Hold Ctrl or Cmd to choose more than one.</div></div><select class="form-select" id="setting-scheduler-autoadd-langs" multiple>${LANG_OPTIONS.map(o => `<option value="${escapeHtmlAttribute(o.value)}" ${(state.autoAddLanguages || []).includes(o.value) ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select></div>
+                        <div class="setting-row"><div><div class="setting-label">Subtitles for New Shows</div><div class="setting-desc">Subtitles to download with these shows, for example English with Japanese audio. Leave none selected to use the Softsubs Languages setting.</div></div><select class="form-select" id="setting-scheduler-autoadd-subs" multiple>${LANG_OPTIONS.map(o => `<option value="${escapeHtmlAttribute(o.value)}" ${(state.autoAddSubtitles || []).includes(o.value) ? 'selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select></div>
+                    </div></div>
+                    <div class="settings-section">
+                    <div class="settings-section-header"><span class="settings-section-title">Release Checks</span></div>
+                    <div class="settings-section-body">
+                        <div class="setting-row">
+                            <div>
+                                <div class="setting-label" role="status" id="scheduler-summary">${escapeHtml(schedulerStatusText(state))}</div>
+                                ${state.lastRun ? `<div class="setting-desc">Last check: ${escapeHtml(new Date(state.lastRun).toLocaleString())} · ${state.lastQueuedCount} added to queue</div>` : ''}
+                            </div>
+                            <button class="header-btn" id="btn-scheduler-run" onclick="triggerScheduler()">${icon('zap')} <span>Run now</span></button>
+                        </div>
+                        ${state.lastRunSummary?.autoAdded?.length ? `<p class="setting-note">New shows added: ${state.lastRunSummary.autoAdded.map(title => escapeHtml(title)).join(', ')}</p>` : ''}
+                        ${state.lastRunSummary?.autoAddError ? `<p class="text-error" role="alert">${escapeHtml(state.lastRunSummary.autoAddError)}</p>` : ''}
+                        ${state.lastRunSummary?.shows?.length ? `<ul class="scheduler-results">${state.lastRunSummary.shows.map(show => `<li${show.error ? ' class="text-error" role="alert"' : ''}><strong>${escapeHtml(show.title)}</strong>: ${escapeHtml(schedulerShowLine(show))}</li>`).join('')}</ul>` : ''}
+                        ${state.lastError ? `<p class="text-error" role="alert">${escapeHtml(state.lastError)}</p>` : ''}
+                    </div></div>
+                    <div class="settings-section">
+                    <div class="settings-section-header"><span class="settings-section-title">Scheduled Shows</span><span class="settings-section-desc">${countLabel(state.subscriptions.length, 'show')}</span></div>
+                    <div class="settings-section-body">
+                        <div class="row-list">${state.subscriptions.map(sub => `
+                            <div class="row-item">
+                                <div class="row-text row-title">${escapeHtml(sub.title)}</div>
+                                <div class="button-row">
+                                    <button class="header-btn" data-schedule-series="${escapeHtmlAttribute(sub.seriesId)}" onclick="toggleSeriesSchedule(this)">${sub.enabled ? 'Pause' : 'Resume'}</button>
+                                    <button class="header-btn" data-backfill-series="${escapeHtmlAttribute(sub.seriesId)}" data-title="${escapeHtmlAttribute(sub.title)}" onclick="backfillSeriesSchedule(this)" title="Queue released episodes that have no file yet">Download missing</button>
+                                    <button class="header-btn danger" onclick="removeSeriesSchedule('${escapeJsString(sub.seriesId)}')">Remove</button>
+                                </div>
+                            </div>`).join('') || '<div class="setting-note">No shows scheduled yet.</div>'}</div>
                     </div></div>`;
             } catch (e) { if (settingsTab === 'scheduler') content.textContent = e.message; }
         }
@@ -3508,35 +3531,35 @@
             title.textContent = 'Encoding Presets';
             const resOpts = PRESET_RESOLUTIONS.map(([v, d]) => `<option value="${escapeHtmlAttribute(v)}">${escapeHtml(d)}</option>`).join('');
             body.innerHTML = `
-                <div style="display:flex; gap:18px; flex-wrap:wrap;">
-                    <div style="flex:1; min-width:200px;">
-                        <div style="font-weight:600; margin-bottom:8px;">Presets</div>
-                        <div id="preset-list" style="display:flex; flex-direction:column; gap:6px;"><div style="color:var(--text-muted);">Loading…</div></div>
+                <div class="preset-editor">
+                    <div>
+                        <div class="card-title">Presets</div>
+                        <div id="preset-list" class="row-list"><div class="hint">Loading…</div></div>
                     </div>
-                    <div style="flex:2; min-width:320px; display:flex; flex-direction:column; gap:6px;">
+                    <div class="preset-form">
                         <input type="hidden" id="pe-original">
-                        <label class="form-label">Enter Preset Name</label>
+                        <label class="form-label">Preset name</label>
                         <input class="form-input" id="pe-name" placeholder="H.265 1080p" oninput="updatePresetCmd()">
-                        <label class="form-label mt-6">Enter Codec</label>
+                        <label class="form-label">Codec</label>
                         <input class="form-input" id="pe-codec" placeholder="libx265" oninput="updatePresetCmd()">
                         <div class="setting-desc">Leave empty to provide the encoding options through Additional Parameters only.</div>
-                        <label class="form-label mt-6">Select Resolution</label>
+                        <label class="form-label">Resolution</label>
                         <select class="form-select" id="pe-res" onchange="updatePresetCmd()">${resOpts}</select>
-                        <label class="form-label mt-6">Enter Frame Rate</label>
+                        <label class="form-label">Frame rate</label>
                         <input class="form-input" id="pe-fps" placeholder="24000/1001" oninput="updatePresetCmd()">
-                        <label class="form-label mt-6">Quality (CRF / CQ / QP; -1 = encoder default)</label>
+                        <label class="form-label">Quality (CRF / CQ / QP; -1 = encoder default)</label>
                         <input class="form-input" id="pe-crf" type="number" min="-1" max="63" value="28" oninput="updatePresetCmd()">
-                        <label class="form-label mt-6">Additional Parameters</label>
+                        <label class="form-label">Additional parameters</label>
                         <textarea class="form-input" id="pe-params" rows="3" placeholder="-map 0" oninput="updatePresetCmd()">-map 0</textarea>
                         <div class="setting-desc">One parameter (or flag + value) per line.</div>
-                        <label class="form-label mt-6">Generated FFmpeg Command</label>
-                        <div id="pe-cmd" style="font-family:monospace; font-size:0.8em; background:var(--bg-tertiary); border:1px solid var(--surface-border); border-radius:var(--radius-sm); padding:8px; word-break:break-all; color:var(--text-secondary);"></div>
+                        <label class="form-label">Generated FFmpeg command</label>
+                        <div id="pe-cmd" class="code-block"></div>
                     </div>
                 </div>`;
             footer.innerHTML = `
-                <button class="header-btn" type="button" onclick="presetEditorReset()">New</button>
-                <button class="header-btn primary" type="button" onclick="savePresetEditor()">Save Preset</button>
-                <button class="header-btn" type="button" onclick="closeModal()">Close</button>`;
+                <button class="header-btn" type="button" onclick="closeModal()">Close</button>
+                <button class="header-btn" type="button" onclick="presetEditorReset()">New preset</button>
+                <button class="header-btn primary" type="button" onclick="savePresetEditor()">Save preset</button>`;
             modal.classList.add('active');
             document.getElementById('pe-res').value = '';
             updatePresetCmd();
@@ -3584,17 +3607,17 @@
                 const all = await res.json();
                 if (!res.ok) throw new Error('Failed to load presets');
                 const custom = all || [];
-                if (custom.length === 0) { list.innerHTML = '<div style="color:var(--text-muted); font-size:0.85em;">No custom presets yet.</div>'; return; }
+                if (custom.length === 0) { list.innerHTML = '<div class="hint">No custom presets yet.</div>'; return; }
                 // Reference presets by index instead of serializing the object into the
                 // onclick attribute: a preset name containing a quote or angle bracket
                 // would otherwise break out of the attribute (broken handler / HTML injection).
                 window._customPresets = custom;
                 list.innerHTML = custom.map((p, i) => `
-                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 8px; background:var(--bg-tertiary); border-radius:var(--radius-sm);">
-                        <span style="cursor:pointer; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" onclick="loadPresetIntoForm(window._customPresets[${i}])">${escapeHtml(p.presetName)}${p.builtIn ? ' (built-in)' : ''}</span>
-                        ${p.builtIn ? '' : `<button class="btn-icon danger" title="Delete" onclick="deletePresetEditor('${escapeJsString(p.presetName)}')">&#128465;</button>`}
+                    <div class="row-item">
+                        <button type="button" class="row-text row-link" onclick="loadPresetIntoForm(window._customPresets[${i}])">${escapeHtml(p.presetName)}${p.builtIn ? ' (built-in)' : ''}</button>
+                        ${p.builtIn ? '' : `<button class="btn-icon danger" title="Delete preset" aria-label="Delete preset" onclick="deletePresetEditor('${escapeJsString(p.presetName)}')">${icon('trash')}</button>`}
                     </div>`).join('');
-            } catch (e) { list.innerHTML = '<div style="color:var(--accent-red); font-size:0.85em;">Failed to load presets</div>'; }
+            } catch (e) { list.innerHTML = '<div class="text-error">Failed to load presets</div>'; }
         }
 
         function loadPresetIntoForm(p) {
@@ -3725,7 +3748,7 @@
                             <div class="settings-section-body">
                                 <div class="setting-row"><div><div class="setting-label">Log Mode</div><div class="setting-desc">Enable verbose logging</div></div><label class="toggle-switch"><input type="checkbox" id="setting-log-mode" ${g.logMode?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Remove Finished Downloads</div><div class="setting-desc">Auto-remove completed items from queue</div></div><label class="toggle-switch"><input type="checkbox" id="setting-remove-finished" ${g.removeFinishedDownload?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Token File Path</div></div><input type="text" class="form-input w-300" id="setting-token-path" value="${escapeHtmlAttribute(g.tokenFilePath||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Token File Path</div></div><input type="text" class="form-input" id="setting-token-path" value="${escapeHtmlAttribute(g.tokenFilePath||'')}"></div>
                             </div>
                         </div>
                     `;
@@ -3742,8 +3765,8 @@
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Dub Languages</span><span class="settings-section-desc">Select languages to download</span></div>
                             <div class="settings-section-body">
-                                <select class="form-select" id="setting-dub-langs" multiple style="min-width:180px; min-height:80px;">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(dl.dubLanguages||['ja-JP']).includes(o.value)?'selected':''}>${o.label}</option>`).join('')}</select>
-                                <div class="setting-row mt-10"><div><div class="setting-label">Download Audio Description (AD)</div><div class="setting-desc">Download audio-description tracks for the selected dubs, if available</div></div><label class="toggle-switch"><input type="checkbox" id="setting-dl-ad" ${dl.downloadDescriptionAudio?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Dub Languages</div><div class="setting-desc">Hold Ctrl or Cmd to choose more than one</div></div><select class="form-select" id="setting-dub-langs" multiple>${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(dl.dubLanguages||['ja-JP']).includes(o.value)?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Download Audio Description (AD)</div><div class="setting-desc">Download audio-description tracks for the selected dubs, if available</div></div><label class="toggle-switch"><input type="checkbox" id="setting-dl-ad" ${dl.downloadDescriptionAudio?'checked':''}><span class="toggle-slider"></span></label></div>
 
                                 <div class="setting-row"><div><div class="setting-label">Download Multiple Dubs</div><div class="setting-desc">Download all selected dubs per episode</div></div><label class="toggle-switch"><input type="checkbox" id="setting-download-multi-dub" ${dl.downloadMultipleDubs?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Download First Available Dub</div><div class="setting-desc">Only download the first available dub by priority instead of all selected</div></div><label class="toggle-switch"><input type="checkbox" id="setting-first-dub" ${dl.downloadFirstAvailableDub?'checked':''}><span class="toggle-slider"></span></label></div>
@@ -3752,28 +3775,28 @@
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Hardsubs</span><span class="settings-section-desc">Hardsub language settings</span></div>
                             <div class="settings-section-body">
-                                <div class="setting-row"><div><div class="setting-label">Hardsubs Language</div></div><select class="form-select mw-150" id="setting-hard-sub"><option value="none" ${dl.hardSubLang==='none'?'selected':''}>none</option>${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${dl.hardSubLang===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
-                                <div class="setting-row"><div><div class="setting-label">No-hardsubs fallback</div><div class="setting-desc">If no hardsubs exist for the chosen language, download the raw (no-hardsub) video instead</div></div><label class="toggle-switch"><input type="checkbox" id="setting-hard-fallback" ${dl.hardSubRawFallback?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Hardsubs Language</div></div><select class="form-select" id="setting-hard-sub"><option value="none" ${dl.hardSubLang==='none'?'selected':''}>None</option>${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${dl.hardSubLang===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">No-Hardsubs Fallback</div><div class="setting-desc">If no hardsubs exist for the chosen language, download the raw (no-hardsub) video instead</div></div><label class="toggle-switch"><input type="checkbox" id="setting-hard-fallback" ${dl.hardSubRawFallback?'checked':''}><span class="toggle-slider"></span></label></div>
                             </div>
                         </div>
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Softsubs</span><span class="settings-section-desc">Subtitle download options</span></div>
                             <div class="settings-section-body">
-                                <div class="setting-row"><div><div class="setting-label">Softsubs Languages</div></div><select class="form-select" id="setting-soft-subs" multiple style="min-width:180px; min-height:80px;">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(dl.softSubs||['en-US']).includes(o.value)?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Softsubs Languages</div><div class="setting-desc">Hold Ctrl or Cmd to choose more than one</div></div><select class="form-select" id="setting-soft-subs" multiple>${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(dl.softSubs||['en-US']).includes(o.value)?'selected':''}>${o.label}</option>`).join('')}</select></div>
 
-                                <div class="setting-row"><div><div class="setting-label">Add ScaledBorderAndShadow</div></div><select class="form-select mw-150" id="setting-scaled-border"><option value="DontAdd" ${dl.subsAddScaledBorder==='DontAdd'?'selected':''}>Don't Add</option><option value="ScaledBorderAndShadowYes" ${dl.subsAddScaledBorder==='ScaledBorderAndShadowYes'?'selected':''}>yes</option><option value="ScaledBorderAndShadowNo" ${dl.subsAddScaledBorder==='ScaledBorderAndShadowNo'?'selected':''}>no</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Add ScaledBorderAndShadow</div></div><select class="form-select" id="setting-scaled-border"><option value="DontAdd" ${dl.subsAddScaledBorder==='DontAdd'?'selected':''}>Don't Add</option><option value="ScaledBorderAndShadowYes" ${dl.subsAddScaledBorder==='ScaledBorderAndShadowYes'?'selected':''}>Yes</option><option value="ScaledBorderAndShadowNo" ${dl.subsAddScaledBorder==='ScaledBorderAndShadowNo'?'selected':''}>No</option></select></div>
 
-                                <div class="setting-row"><div><div class="setting-label">Signs as forced in mkv</div><div class="setting-desc">Flag Signs subtitles as "forced" in the MKV</div></div><label class="toggle-switch"><input type="checkbox" id="setting-signs-forced" ${dl.signsSubsAsForced?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Signs as Forced in MKV</div><div class="setting-desc">Flag Signs subtitles as "forced" in the MKV</div></div><label class="toggle-switch"><input type="checkbox" id="setting-signs-forced" ${dl.signsSubsAsForced?'checked':''}><span class="toggle-slider"></span></label></div>
 
-                                <div class="setting-row"><div><div class="setting-label">CC as hearing impaired in mkv</div><div class="setting-desc">Flag CC subtitles as hearing-impaired (SDH) in the MKV</div></div><label class="toggle-switch"><input type="checkbox" id="setting-cc-hi" ${dl.ccSubsMuxingFlag?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">CC as Hearing Impaired in MKV</div><div class="setting-desc">Flag CC subtitles as hearing-impaired (SDH) in the MKV</div></div><label class="toggle-switch"><input type="checkbox" id="setting-cc-hi" ${dl.ccSubsMuxingFlag?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Convert CC VTT to ASS</div><div class="setting-desc">Convert closed-caption WEBVTT subtitles into ASS format</div></div><label class="toggle-switch"><input type="checkbox" id="setting-cc-convert" ${dl.convertVttToAss?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">CC Font</div><div class="setting-desc">Font applied when CC subtitles are converted to ASS</div></div><input type="text" class="form-input w-200" id="setting-cc-font" value="${escapeHtmlAttribute(dl.ccSubsFont||'Trebuchet MS')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">CC Font</div><div class="setting-desc">Font applied when CC subtitles are converted to ASS</div></div><input type="text" class="form-input" id="setting-cc-font" value="${escapeHtmlAttribute(dl.ccSubsFont||'Trebuchet MS')}"></div>
                                 <div class="setting-row"><div><div class="setting-label">Include Signs Subtitles</div><div class="setting-desc">Download signs/forced-only subtitle tracks</div></div><label class="toggle-switch"><input type="checkbox" id="setting-include-signs" ${dl.includeSignsSubs?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Include CC Subtitles</div><div class="setting-desc">Download Closed Caption tracks</div></div><label class="toggle-switch"><input type="checkbox" id="setting-include-cc" ${dl.includeCcSubs?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Download Duplicate Subs</div><div class="setting-desc">Allow the same subtitle to be downloaded per dub</div></div><label class="toggle-switch"><input type="checkbox" id="setting-subs-dup" ${dl.subsDownloadDuplicate?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Fix CCC Subtitles</div><div class="setting-desc">Clean up Closed Caption Converter output</div></div><label class="toggle-switch"><input type="checkbox" id="setting-fix-ccc" ${dl.fixCccSubtitles?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Skip Subtitles</div><div class="setting-desc">Do not download any subtitles</div></div><label class="toggle-switch"><input type="checkbox" id="setting-skip-subs" ${dl.skipSubs?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">CC Tag</div></div><input type="text" class="form-input w-120" id="setting-cc-tag" value="${escapeHtmlAttribute(dl.ccTag||'CC')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">CC Tag</div></div><input type="text" class="form-input" id="setting-cc-tag" value="${escapeHtmlAttribute(dl.ccTag||'CC')}"></div>
                             </div>
                         </div>
                     `;
@@ -3783,23 +3806,23 @@
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Download Settings</span><span class="settings-section-desc">Adjust download behavior</span></div>
                             <div class="settings-section-body">
-                                <div class="setting-row"><div><div class="setting-label">Output Directory</div><div class="setting-desc">Where downloads are saved</div></div><input type="text" class="form-input w-250" id="setting-output-dir" value="${escapeHtmlAttribute(dl.outputDirectory||'/downloads')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Output Directory</div><div class="setting-desc">Where downloads are saved</div></div><input type="text" class="form-input" id="setting-output-dir" value="${escapeHtmlAttribute(dl.outputDirectory||'/downloads')}"></div>
                                 <div class="setting-row"><div><div class="setting-label">Organize Into Folders</div><div class="setting-desc">Save as &lt;output&gt;/Series Title/Season NN/file (Sonarr/Plex layout) instead of all in the root</div></div><label class="toggle-switch"><input type="checkbox" id="setting-organize-folders" ${dl.organizeIntoFolders!==false?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Temp Directory</div><div class="setting-desc">Working dir for downloads + muxing/transcoding when "Use Temp Folder" is on. Point at a RAM disk (tmpfs) to keep that I/O off your SSD.</div></div><input type="text" class="form-input w-250" id="setting-temp-dir" value="${escapeHtmlAttribute(dl.tempDirectory||'/tmp/cruncharr')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Temp Directory</div><div class="setting-desc">Working dir for downloads + muxing/transcoding when "Use Temp Folder" is on. Point at a RAM disk (tmpfs) to keep that I/O off your SSD.</div></div><input type="text" class="form-input" id="setting-temp-dir" value="${escapeHtmlAttribute(dl.tempDirectory||'/tmp/cruncharr')}"></div>
                                 <div class="setting-row"><div><div class="setting-label">Use Temp Folder</div><div class="setting-desc">Download, mux and encode in the Temp Directory, then move the finished file to the output folder. Off = work directly in the output folder.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-use-temp" ${dl.useTempFolder?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">RAM Limit (GB)</div><div class="setting-desc">Only when the Temp Directory is a RAM disk (tmpfs): new downloads wait until Cruncharr's memory, including the encoder and temp files, fits under this limit. 0 = automatic (a quarter of available memory).</div></div><input type="number" class="form-input w-100" id="setting-temp-memory-limit" min="0" max="1024" step="0.5" value="${Number(dl.tempMemoryLimitGb || 0)}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Part Size</div><div class="setting-desc">Download chunk size in MB (larger = fewer requests, more memory)</div></div><input type="number" class="form-input w-80" id="setting-part-size" value="${escapeHtmlAttribute(dl.partSize ?? 10)}" min="1"></div>
-                                <div class="setting-row"><div><div class="setting-label">Download Delay (seconds)</div><div class="setting-desc">Delay before each download</div></div><input type="number" class="form-input w-100" id="setting-download-delay" value="${escapeHtmlAttribute(dl.downloadDelaySeconds||0)}" min="0"></div>
+                                <div class="setting-row"><div><div class="setting-label">RAM Limit (GB)</div><div class="setting-desc">Only when the Temp Directory is a RAM disk (tmpfs): new downloads wait until Cruncharr's memory, including the encoder and temp files, fits under this limit. 0 = automatic (a quarter of available memory).</div></div><input type="number" class="form-input" id="setting-temp-memory-limit" min="0" max="1024" step="0.5" value="${Number(dl.tempMemoryLimitGb || 0)}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Part Size</div><div class="setting-desc">Download chunk size in MB (larger = fewer requests, more memory)</div></div><input type="number" class="form-input" id="setting-part-size" value="${escapeHtmlAttribute(dl.partSize ?? 10)}" min="1"></div>
+                                <div class="setting-row"><div><div class="setting-label">Download Delay (seconds)</div><div class="setting-desc">Delay before each download</div></div><input type="number" class="form-input" id="setting-download-delay" value="${escapeHtmlAttribute(dl.downloadDelaySeconds||0)}" min="0"></div>
                                 <div class="setting-row"><div><div class="setting-label">Delay Between Dubs</div><div class="setting-desc">Apply the delay per dub instead of per episode</div></div><label class="toggle-switch"><input type="checkbox" id="setting-download-delay-dub-based" ${dl.downloadDelayUseDubBased?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Cooldown Between Downloads (seconds)</div><div class="setting-desc">Delay before starting next download</div></div><input type="number" class="form-input w-100" id="setting-cooldown" value="${escapeHtmlAttribute(dl.cooldownDelaySeconds||0)}" min="0"></div>
-                                <div class="setting-row"><div><div class="setting-label">Simultaneous Downloads</div></div><input type="number" class="form-input w-80" id="setting-concurrent" value="${escapeHtmlAttribute(dl.simultaneousDownloads||2)}" min="1" max="10"></div>
-                                <div class="setting-row"><div><div class="setting-label">Simultaneous Processing Jobs</div></div><input type="number" class="form-input w-80" id="setting-proc-jobs" value="${escapeHtmlAttribute(q.simultaneousProcessingJobs ?? 2)}" min="1"></div>
-                                <div class="setting-row"><div><div class="setting-label">Download Speed Limit (KB/s)</div><div class="setting-desc">0 = unlimited</div></div><input type="number" class="form-input w-120" id="setting-speed-limit" value="${escapeHtmlAttribute(dl.downloadSpeedLimit||0)}" min="0"></div>
+                                <div class="setting-row"><div><div class="setting-label">Cooldown Between Downloads (seconds)</div><div class="setting-desc">Delay before starting next download</div></div><input type="number" class="form-input" id="setting-cooldown" value="${escapeHtmlAttribute(dl.cooldownDelaySeconds||0)}" min="0"></div>
+                                <div class="setting-row"><div><div class="setting-label">Simultaneous Downloads</div></div><input type="number" class="form-input" id="setting-concurrent" value="${escapeHtmlAttribute(dl.simultaneousDownloads||2)}" min="1" max="10"></div>
+                                <div class="setting-row"><div><div class="setting-label">Simultaneous Processing Jobs</div></div><input type="number" class="form-input" id="setting-proc-jobs" value="${escapeHtmlAttribute(q.simultaneousProcessingJobs ?? 2)}" min="1"></div>
+                                <div class="setting-row"><div><div class="setting-label">Download Speed Limit (KB/s)</div><div class="setting-desc">0 = unlimited</div></div><input type="number" class="form-input" id="setting-speed-limit" value="${escapeHtmlAttribute(dl.downloadSpeedLimit||0)}" min="0"></div>
                                 <div class="setting-row"><div><div class="setting-label">Show Speed in Bits (Mbps)</div><div class="setting-desc">Display transfer speeds as Mbps instead of MB/s</div></div><label class="toggle-switch"><input type="checkbox" id="setting-speed-bits" ${dl.downloadSpeedInBits?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Retry Attempts</div></div><input type="number" class="form-input w-80" id="setting-retry" value="${escapeHtmlAttribute(dl.retryAttempts||5)}" min="1"></div>
-                                <div class="setting-row"><div><div class="setting-label">Retry Delay (seconds)</div></div><input type="number" class="form-input w-80" id="setting-retry-delay" value="${escapeHtmlAttribute(dl.retryDelay||5)}" min="0"></div>
-                                <div class="setting-row"><div><div class="setting-label">Playback Rate Limit Retry Delay (seconds)</div></div><input type="number" class="form-input w-100" id="setting-rate-limit-delay" value="${escapeHtmlAttribute(dl.playbackRateLimitRetryDelaySeconds||30)}" min="0"></div>
-                                <div class="setting-row"><div><div class="setting-label">Retry Max Delay (seconds)</div></div><input type="number" class="form-input w-100" id="setting-retry-max-delay" value="${escapeHtmlAttribute(dl.retryMaxDelaySeconds ?? 300)}" min="0"></div>
+                                <div class="setting-row"><div><div class="setting-label">Retry Attempts</div></div><input type="number" class="form-input" id="setting-retry" value="${escapeHtmlAttribute(dl.retryAttempts||5)}" min="1"></div>
+                                <div class="setting-row"><div><div class="setting-label">Retry Delay (seconds)</div></div><input type="number" class="form-input" id="setting-retry-delay" value="${escapeHtmlAttribute(dl.retryDelay||5)}" min="0"></div>
+                                <div class="setting-row"><div><div class="setting-label">Playback Rate Limit Retry Delay (seconds)</div></div><input type="number" class="form-input" id="setting-rate-limit-delay" value="${escapeHtmlAttribute(dl.playbackRateLimitRetryDelaySeconds||30)}" min="0"></div>
+                                <div class="setting-row"><div><div class="setting-label">Retry Max Delay (seconds)</div></div><input type="number" class="form-input" id="setting-retry-max-delay" value="${escapeHtmlAttribute(dl.retryMaxDelaySeconds ?? 300)}" min="0"></div>
                                 <div class="setting-row"><div><div class="setting-label">Use New Download Method</div><div class="setting-desc">Updated download handling; may improve performance and stability</div></div><label class="toggle-switch"><input type="checkbox" id="setting-new-method" ${dl.downloadMethodeNew?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Replace Existing Files</div><div class="setting-desc">Overwrite an existing output file instead of creating a numbered copy</div></div><label class="toggle-switch"><input type="checkbox" id="setting-replace-existing" ${dl.replaceExistingFiles?'checked':''}><span class="toggle-slider"></span></label></div>
                             </div>
@@ -3807,20 +3830,20 @@
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Stream Endpoints</span><span class="settings-section-desc">Stream endpoint configuration</span></div>
                             <div class="settings-section-body">
-                                <div class="setting-row"><div><div class="setting-label">Primary Endpoint</div></div><select class="form-select mw-150" id="setting-stream-endpoint" onchange="updateStreamDefaults(1)">${STREAM_ENDPOINT_OPTIONS.map(o=>`<option value="${o.value}" ${(getStreamProp(cr.streamEndpoint,'endpoint','tv/android_tv'))===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Primary Endpoint</div></div><select class="form-select" id="setting-stream-endpoint" onchange="updateStreamDefaults(1)">${STREAM_ENDPOINT_OPTIONS.map(o=>`<option value="${o.value}" ${(getStreamProp(cr.streamEndpoint,'endpoint','tv/android_tv'))===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
                                 <div class="setting-row"><div><div class="setting-label">Primary Use Default</div></div><label class="toggle-switch"><input type="checkbox" id="setting-stream-use-default" ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'checked':''} onchange="updateStreamDefaults(1)"><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row stream-field-1" style="opacity:${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'0.5':'1'}"><div><div class="setting-label">Primary Auth</div></div><input type="text" class="form-input w-200" id="setting-stream-auth" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpoint,'authorization','')):(getStreamProp(cr.streamEndpoint,'authorization','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpoint,'authorization','Authorization'))}" ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'disabled':''}></div>
-                                <div class="setting-row stream-field-1" style="opacity:${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'0.5':'1'}"><div><div class="setting-label">Primary User-Agent</div></div><input type="text" class="form-input w-250" id="setting-stream-ua" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpoint,'userAgent','')):(getStreamProp(cr.streamEndpoint,'userAgent','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpoint,'userAgent','User-Agent'))}" ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'disabled':''}></div>
-                                <div class="setting-row stream-field-1" style="opacity:${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'0.5':'1'}"><div><div class="setting-label">Primary Device Type</div></div><input type="text" class="form-input w-200" id="setting-stream-device-type" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpoint,'deviceType','')):(getStreamProp(cr.streamEndpoint,'deviceType','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpoint,'deviceType','Device Type'))}" ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'disabled':''}></div>
-                                <div class="setting-row stream-field-1" style="opacity:${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'0.5':'1'}"><div><div class="setting-label">Primary Device Name</div></div><input type="text" class="form-input w-200" id="setting-stream-device-name" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpoint,'deviceName','')):(getStreamProp(cr.streamEndpoint,'deviceName','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpoint,'deviceName','Device Name'))}" ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'disabled':''}></div>
+                                <div class="setting-row stream-field-1 ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'is-disabled':''}"><div><div class="setting-label">Primary Auth</div></div><input type="text" class="form-input" id="setting-stream-auth" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpoint,'authorization','')):(getStreamProp(cr.streamEndpoint,'authorization','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpoint,'authorization','Authorization'))}" ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'disabled':''}></div>
+                                <div class="setting-row stream-field-1 ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'is-disabled':''}"><div><div class="setting-label">Primary User-Agent</div></div><input type="text" class="form-input" id="setting-stream-ua" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpoint,'userAgent','')):(getStreamProp(cr.streamEndpoint,'userAgent','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpoint,'userAgent','User-Agent'))}" ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'disabled':''}></div>
+                                <div class="setting-row stream-field-1 ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'is-disabled':''}"><div><div class="setting-label">Primary Device Type</div></div><input type="text" class="form-input" id="setting-stream-device-type" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpoint,'deviceType','')):(getStreamProp(cr.streamEndpoint,'deviceType','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpoint,'deviceType','Device Type'))}" ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'disabled':''}></div>
+                                <div class="setting-row stream-field-1 ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'is-disabled':''}"><div><div class="setting-label">Primary Device Name</div></div><input type="text" class="form-input" id="setting-stream-device-name" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpoint,'deviceName','')):(getStreamProp(cr.streamEndpoint,'deviceName','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpoint,'deviceName','Device Name'))}" ${getStreamProp(cr.streamEndpoint,'useDefault',true)!==false?'disabled':''}></div>
                                 <div class="setting-row"><div><div class="setting-label">Primary Video</div></div><label class="toggle-switch"><input type="checkbox" id="setting-stream-video" ${getStreamProp(cr.streamEndpoint,'video',true)!==false?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Primary Audio</div></div><label class="toggle-switch"><input type="checkbox" id="setting-stream-audio" ${getStreamProp(cr.streamEndpoint,'audio',true)!==false?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Secondary Endpoint</div></div><select class="form-select mw-150" id="setting-stream-endpoint-2" onchange="updateStreamDefaults(2)"><option value="" ${!getStreamProp(cr.streamEndpointSecondary,'endpoint','')?'selected':''}>None</option>${STREAM_ENDPOINT_OPTIONS.map(o=>`<option value="${o.value}" ${(getStreamProp(cr.streamEndpointSecondary,'endpoint',''))===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Secondary Endpoint</div></div><select class="form-select" id="setting-stream-endpoint-2" onchange="updateStreamDefaults(2)"><option value="" ${!getStreamProp(cr.streamEndpointSecondary,'endpoint','')?'selected':''}>None</option>${STREAM_ENDPOINT_OPTIONS.map(o=>`<option value="${o.value}" ${(getStreamProp(cr.streamEndpointSecondary,'endpoint',''))===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
                                 <div class="setting-row"><div><div class="setting-label">Secondary Use Default</div></div><label class="toggle-switch"><input type="checkbox" id="setting-stream-use-default-2" ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'checked':''} onchange="updateStreamDefaults(2)"><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row stream-field-2" style="opacity:${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'0.5':'1'}"><div><div class="setting-label">Secondary Auth</div></div><input type="text" class="form-input w-200" id="setting-stream-auth-2" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpointSecondary,'authorization','')):(getStreamProp(cr.streamEndpointSecondary,'authorization','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpointSecondary,'authorization','Authorization'))}" ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'disabled':''}></div>
-                                <div class="setting-row stream-field-2" style="opacity:${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'0.5':'1'}"><div><div class="setting-label">Secondary User-Agent</div></div><input type="text" class="form-input w-250" id="setting-stream-ua-2" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpointSecondary,'userAgent','')):(getStreamProp(cr.streamEndpointSecondary,'userAgent','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpointSecondary,'userAgent','User-Agent'))}" ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'disabled':''}></div>
-                                <div class="setting-row stream-field-2" style="opacity:${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'0.5':'1'}"><div><div class="setting-label">Secondary Device Type</div></div><input type="text" class="form-input w-200" id="setting-stream-device-type-2" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpointSecondary,'deviceType','')):(getStreamProp(cr.streamEndpointSecondary,'deviceType','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpointSecondary,'deviceType','Device Type'))}" ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'disabled':''}></div>
-                                <div class="setting-row stream-field-2" style="opacity:${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'0.5':'1'}"><div><div class="setting-label">Secondary Device Name</div></div><input type="text" class="form-input w-200" id="setting-stream-device-name-2" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpointSecondary,'deviceName','')):(getStreamProp(cr.streamEndpointSecondary,'deviceName','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpointSecondary,'deviceName','Device Name'))}" ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'disabled':''}></div>
+                                <div class="setting-row stream-field-2 ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'is-disabled':''}"><div><div class="setting-label">Secondary Auth</div></div><input type="text" class="form-input" id="setting-stream-auth-2" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpointSecondary,'authorization','')):(getStreamProp(cr.streamEndpointSecondary,'authorization','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpointSecondary,'authorization','Authorization'))}" ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'disabled':''}></div>
+                                <div class="setting-row stream-field-2 ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'is-disabled':''}"><div><div class="setting-label">Secondary User-Agent</div></div><input type="text" class="form-input" id="setting-stream-ua-2" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpointSecondary,'userAgent','')):(getStreamProp(cr.streamEndpointSecondary,'userAgent','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpointSecondary,'userAgent','User-Agent'))}" ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'disabled':''}></div>
+                                <div class="setting-row stream-field-2 ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'is-disabled':''}"><div><div class="setting-label">Secondary Device Type</div></div><input type="text" class="form-input" id="setting-stream-device-type-2" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpointSecondary,'deviceType','')):(getStreamProp(cr.streamEndpointSecondary,'deviceType','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpointSecondary,'deviceType','Device Type'))}" ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'disabled':''}></div>
+                                <div class="setting-row stream-field-2 ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'is-disabled':''}"><div><div class="setting-label">Secondary Device Name</div></div><input type="text" class="form-input" id="setting-stream-device-name-2" value="${escapeHtmlAttribute(getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?(getStreamProp(cr.defaultStreamEndpointSecondary,'deviceName','')):(getStreamProp(cr.streamEndpointSecondary,'deviceName','')))}" placeholder="${escapeHtmlAttribute(getStreamProp(cr.defaultStreamEndpointSecondary,'deviceName','Device Name'))}" ${getStreamProp(cr.streamEndpointSecondary,'useDefault',true)!==false?'disabled':''}></div>
                                 <div class="setting-row"><div><div class="setting-label">Secondary Video</div></div><label class="toggle-switch"><input type="checkbox" id="setting-stream-video-2" ${getStreamProp(cr.streamEndpointSecondary,'video',true)!==false?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Secondary Audio</div></div><label class="toggle-switch"><input type="checkbox" id="setting-stream-audio-2" ${getStreamProp(cr.streamEndpointSecondary,'audio',true)!==false?'checked':''}><span class="toggle-slider"></span></label></div>
                             </div>
@@ -3829,12 +3852,12 @@
                             <div class="settings-section-header"><span class="settings-section-title">Video / Audio</span><span class="settings-section-desc">Media download options</span></div>
                             <div class="settings-section-body">
                                 <div class="setting-row"><div><div class="setting-label">Download Video</div></div><label class="toggle-switch"><input type="checkbox" id="setting-dl-video" ${!dl.noVideo?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Download Video for every dub</div><div class="setting-desc">Re-download the video for each dub instead of reusing one video file</div></div><label class="toggle-switch"><input type="checkbox" id="setting-dl-video-every" ${!dl.dlVideoOnce?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Keep files separate</div><div class="setting-desc">Create a separate output file per dub language instead of one multi-audio file</div></div><label class="toggle-switch"><input type="checkbox" id="setting-keep-separate" ${dl.keepDubsSeparate?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Keep audio descriptions separate</div><div class="setting-desc">When separate dub files are enabled, put audio-description tracks in their own .AD files</div></div><label class="toggle-switch"><input type="checkbox" id="setting-keep-ad-separate" ${dl.keepAudioDescriptionsSeparate?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Video Quality</div></div><select class="form-select mw-150" id="setting-quality-video"><option value="best" ${dl.qualityVideo==='best'?'selected':''}>Best Available</option><option value="1080" ${dl.qualityVideo==='1080'?'selected':''}>1080</option><option value="720" ${dl.qualityVideo==='720'?'selected':''}>720</option><option value="480" ${dl.qualityVideo==='480'?'selected':''}>480</option><option value="360" ${dl.qualityVideo==='360'?'selected':''}>360</option><option value="240" ${dl.qualityVideo==='240'?'selected':''}>240</option><option value="worst" ${dl.qualityVideo==='worst'?'selected':''}>Worst</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Download Video for Every Dub</div><div class="setting-desc">Re-download the video for each dub instead of reusing one video file</div></div><label class="toggle-switch"><input type="checkbox" id="setting-dl-video-every" ${!dl.dlVideoOnce?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Keep Files Separate</div><div class="setting-desc">Create a separate output file per dub language instead of one multi-audio file</div></div><label class="toggle-switch"><input type="checkbox" id="setting-keep-separate" ${dl.keepDubsSeparate?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Keep Audio Descriptions Separate</div><div class="setting-desc">When separate dub files are enabled, put audio-description tracks in their own .AD files</div></div><label class="toggle-switch"><input type="checkbox" id="setting-keep-ad-separate" ${dl.keepAudioDescriptionsSeparate?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Video Quality</div></div><select class="form-select" id="setting-quality-video"><option value="best" ${dl.qualityVideo==='best'?'selected':''}>Best Available</option><option value="1080" ${dl.qualityVideo==='1080'?'selected':''}>1080</option><option value="720" ${dl.qualityVideo==='720'?'selected':''}>720</option><option value="480" ${dl.qualityVideo==='480'?'selected':''}>480</option><option value="360" ${dl.qualityVideo==='360'?'selected':''}>360</option><option value="240" ${dl.qualityVideo==='240'?'selected':''}>240</option><option value="worst" ${dl.qualityVideo==='worst'?'selected':''}>Worst</option></select></div>
                                 <div class="setting-row"><div><div class="setting-label">Download Audio</div></div><label class="toggle-switch"><input type="checkbox" id="setting-dl-audio" ${!dl.noAudio?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Audio Quality</div></div><select class="form-select mw-150" id="setting-quality-audio"><option value="best" ${dl.qualityAudio==='best'?'selected':''}>Best Available</option><option value="192kB/s" ${dl.qualityAudio==='192kB/s'?'selected':''}>192kB/s</option><option value="128kB/s" ${dl.qualityAudio==='128kB/s'?'selected':''}>128kB/s</option><option value="96kB/s" ${dl.qualityAudio==='96kB/s'?'selected':''}>96kB/s</option><option value="64kB/s" ${dl.qualityAudio==='64kB/s'?'selected':''}>64kB/s</option><option value="worst" ${dl.qualityAudio==='worst'?'selected':''}>Worst</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Audio Quality</div></div><select class="form-select" id="setting-quality-audio"><option value="best" ${dl.qualityAudio==='best'?'selected':''}>Best Available</option><option value="192kB/s" ${dl.qualityAudio==='192kB/s'?'selected':''}>192kB/s</option><option value="128kB/s" ${dl.qualityAudio==='128kB/s'?'selected':''}>128kB/s</option><option value="96kB/s" ${dl.qualityAudio==='96kB/s'?'selected':''}>96kB/s</option><option value="64kB/s" ${dl.qualityAudio==='64kB/s'?'selected':''}>64kB/s</option><option value="worst" ${dl.qualityAudio==='worst'?'selected':''}>Worst</option></select></div>
                                 <div class="setting-row"><div><div class="setting-label">Chapters</div><div class="setting-desc">Include chapter markers (intro/outro) in the file</div></div><label class="toggle-switch"><input type="checkbox" id="setting-chapters" ${dl.includeChapters?'checked':''}><span class="toggle-slider"></span></label></div>
                             </div>
                         </div>
@@ -3845,10 +3868,10 @@
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Filename Settings</span><span class="settings-section-desc">Configure output filenames</span></div>
                             <div class="settings-section-body">
-                                <div class="setting-row"><div><div class="setting-label">Leading zeros for seasons/episodes</div><div class="setting-desc">Pad season/episode numbers to this many digits (2 → E01)</div></div><input type="number" class="form-input w-80" id="setting-leading-zeros" value="${escapeHtmlAttribute(dl.leadingNumbers ?? 2)}" min="1"></div>
-                                <div class="setting-row"><div><div class="setting-label">Filename Whitespace Substitute</div><div class="setting-desc">Replace spaces in filenames with this character (blank = keep spaces)</div></div><input type="text" class="form-input w-100" id="setting-whitespace-sub" value="${escapeHtmlAttribute(dl.filenameWhitespaceSubstitute||'')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Filename Template (\${var} syntax)</div><div class="setting-desc">Variables: \${seriesTitle}, \${episodeTitle}, \${season}, \${episode}, \${seasonTitle}, \${height}, \${width}, \${quality}, \${dubs}, \${audioLang}, \${seriesId}, \${seasonId}, \${episodeId}</div></div><input type="text" class="form-input w-400" id="setting-filename" value="${escapeHtmlAttribute(dl.filename||'\\${seriesTitle} - S\\${season}E\\${episode} [\\${height}p]')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Filename Template ({var:00} syntax)</div><div class="setting-desc">Advanced: {seriesTitle}, {season:00}, {episode:00}, {height}, {width}, {episodeTitle}, {seasonTitle}, {Quality Full} (WEBDL-1080p), {crSeriesTitle}/{crEpisodeTitle} (always Crunchyroll), {sonarrSeriesTitle}/{sonarrEpisodeTitle}. With Sonarr naming on + matched, series/episode titles, season/episode numbers, illegal-character replacements, and season folders follow Sonarr.</div></div><input type="text" class="form-input w-400" id="setting-filename-template" value="${escapeHtmlAttribute(dl.filenameTemplate||'')}" placeholder="Leave empty to use default above"></div>
+                                <div class="setting-row"><div><div class="setting-label">Leading Zeros for Seasons/Episodes</div><div class="setting-desc">Pad season/episode numbers to this many digits (2 → E01)</div></div><input type="number" class="form-input" id="setting-leading-zeros" value="${escapeHtmlAttribute(dl.leadingNumbers ?? 2)}" min="1"></div>
+                                <div class="setting-row"><div><div class="setting-label">Filename Whitespace Substitute</div><div class="setting-desc">Replace spaces in filenames with this character (blank = keep spaces)</div></div><input type="text" class="form-input" id="setting-whitespace-sub" value="${escapeHtmlAttribute(dl.filenameWhitespaceSubstitute||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Filename Template (\${var} syntax)</div><div class="setting-desc">Variables: \${seriesTitle}, \${episodeTitle}, \${season}, \${episode}, \${seasonTitle}, \${height}, \${width}, \${quality}, \${dubs}, \${audioLang}, \${seriesId}, \${seasonId}, \${episodeId}</div></div><input type="text" class="form-input" id="setting-filename" value="${escapeHtmlAttribute(dl.filename||'\\${seriesTitle} - S\\${season}E\\${episode} [\\${height}p]')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Filename Template ({var:00} syntax)</div><div class="setting-desc">Advanced: {seriesTitle}, {season:00}, {episode:00}, {height}, {width}, {episodeTitle}, {seasonTitle}, {Quality Full} (WEBDL-1080p), {crSeriesTitle}/{crEpisodeTitle} (always Crunchyroll), {sonarrSeriesTitle}/{sonarrEpisodeTitle}. With Sonarr naming on + matched, series/episode titles, season/episode numbers, illegal-character replacements, and season folders follow Sonarr.</div></div><input type="text" class="form-input" id="setting-filename-template" value="${escapeHtmlAttribute(dl.filenameTemplate||'')}" placeholder="Leave empty to use default above"></div>
                             </div>
                         </div>
                     `;
@@ -3859,12 +3882,12 @@
                             <div class="settings-section-header"><span class="settings-section-title">Muxing Settings</span><span class="settings-section-desc">Output and muxing options</span></div>
                             <div class="settings-section-body">
                                 <div class="setting-row"><div><div class="setting-label">Skip Muxing</div></div><label class="toggle-switch"><input type="checkbox" id="setting-skip-mux" ${dl.skipMuxing?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">MP4 output</div><div class="setting-desc">Output MP4 instead of MKV — not recommended (no soft subs/fonts)</div></div><label class="toggle-switch"><input type="checkbox" id="setting-mux-mp4" ${dl.muxMp4?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">MP3 output</div><div class="setting-desc">Output MP3 instead of MKV/MP4 when only audio was downloaded</div></div><label class="toggle-switch"><input type="checkbox" id="setting-mux-mp3" ${dl.muxAudioOnlyToMp3?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Keep Subtitles separate</div><div class="setting-desc">Save subtitles as external files instead of muxing them into the video</div></div><label class="toggle-switch"><input type="checkbox" id="setting-skip-sub-mux" ${dl.skipSubMux?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Default Video</div><div class="setting-desc">Language flagged as the default video track in the muxed file</div></div><select class="form-select mw-150" id="setting-default-video"><option value="none" ${(dl.defaultVideo==='none'||!dl.defaultVideo)?'selected':''}>none</option>${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${dl.defaultVideo===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
-                                <div class="setting-row"><div><div class="setting-label">Default Audio</div><div class="setting-desc">Language flagged as the default audio track in the muxed file</div></div><select class="form-select mw-150" id="setting-default-audio">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(dl.defaultAudio||dl.muxDefaultDub)===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
-                                <div class="setting-row"><div><div class="setting-label">Default Subtitle</div><div class="setting-desc">Language flagged as the default subtitle track in the muxed file</div></div><select class="form-select mw-150" id="setting-default-sub">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(dl.defaultSub||dl.muxDefaultSub)===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">MP4 Output</div><div class="setting-desc">Output MP4 instead of MKV — not recommended (no soft subs/fonts)</div></div><label class="toggle-switch"><input type="checkbox" id="setting-mux-mp4" ${dl.muxMp4?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">MP3 Output</div><div class="setting-desc">Output MP3 instead of MKV/MP4 when only audio was downloaded</div></div><label class="toggle-switch"><input type="checkbox" id="setting-mux-mp3" ${dl.muxAudioOnlyToMp3?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Keep Subtitles Separate</div><div class="setting-desc">Save subtitles as external files instead of muxing them into the video</div></div><label class="toggle-switch"><input type="checkbox" id="setting-skip-sub-mux" ${dl.skipSubMux?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Default Video</div><div class="setting-desc">Language flagged as the default video track in the muxed file</div></div><select class="form-select" id="setting-default-video"><option value="none" ${(dl.defaultVideo==='none'||!dl.defaultVideo)?'selected':''}>None</option>${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${dl.defaultVideo===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Default Audio</div><div class="setting-desc">Language flagged as the default audio track in the muxed file</div></div><select class="form-select" id="setting-default-audio">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(dl.defaultAudio||dl.muxDefaultDub)===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Default Subtitle</div><div class="setting-desc">Language flagged as the default subtitle track in the muxed file</div></div><select class="form-select" id="setting-default-sub">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(dl.defaultSub||dl.muxDefaultSub)===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
                                 <div class="setting-row"><div><div class="setting-label">Set Defaults From Crunchyroll Profile</div><div class="setting-desc">When you log in or switch Crunchyroll profiles, set Default Audio/Subtitle to that profile's preferred languages. A manual change here sticks while you stay on the same profile; switching profiles re-syncs.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sync-defaults-profile" ${dl.syncDefaultsFromProfile!==false?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Adaptive Default Language</div><div class="setting-desc">Learn from the audio/subtitle languages you keep picking and offer to make them your default. Opt-in — you confirm each change, and "don't ask again" is remembered.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-adaptive-lang" ${languagePrefsEnabled?'checked':''} onchange="toggleAdaptiveLang(this.checked)"><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Reset Learned Languages</div><div class="setting-desc">Clear the recorded language history behind adaptive defaults</div></div><button class="header-btn" onclick="resetAdaptiveLang(this)">Reset</button></div>
@@ -3872,24 +3895,23 @@
                                 <div class="setting-row"><div><div class="setting-label">Force Default Subtitle Display</div><div class="setting-desc">Marks the default subtitle as forced so it shows automatically during playback</div></div><label class="toggle-switch"><input type="checkbox" id="setting-default-sub-forced" ${dl.muxDefaultSubForcedDisplay?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Include Fonts</div><div class="setting-desc">Embed subtitle fonts into the MKV</div></div><label class="toggle-switch"><input type="checkbox" id="setting-mux-fonts" ${dl.muxFonts?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Include Typesetting Fonts</div><div class="setting-desc">Also embed fonts used for on-screen typesetting/signs</div></div><label class="toggle-switch"><input type="checkbox" id="setting-mux-ts-fonts" ${dl.muxTypesettingFonts?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Include episode thumbnail</div><div class="setting-desc">Embed the episode thumbnail into the MKV as cover art</div></div><label class="toggle-switch"><input type="checkbox" id="setting-mux-cover" ${dl.muxCover?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">File title</div><div class="setting-desc">Internal title metadata stored in the file (not the filename)</div></div><input type="text" class="form-input w-300" id="setting-video-title" value="${escapeHtmlAttribute(dl.videoTitle||'')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Include Episode description</div></div><label class="toggle-switch"><input type="checkbox" id="setting-include-desc" ${dl.includeVideoDescription?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Episode description Language</div></div><select class="form-select mw-150" id="setting-desc-lang">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${dl.descriptionLang===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Include Episode Thumbnail</div><div class="setting-desc">Embed the episode thumbnail into the MKV as cover art</div></div><label class="toggle-switch"><input type="checkbox" id="setting-mux-cover" ${dl.muxCover?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">File Title</div><div class="setting-desc">Internal title metadata stored in the file (not the filename)</div></div><input type="text" class="form-input" id="setting-video-title" value="${escapeHtmlAttribute(dl.videoTitle||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Include Episode Description</div></div><label class="toggle-switch"><input type="checkbox" id="setting-include-desc" ${dl.includeVideoDescription?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Episode Description Language</div></div><select class="form-select" id="setting-desc-lang">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${dl.descriptionLang===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
                                 <div class="setting-row"><div><div class="setting-label">Sync Dub Timings</div><div class="setting-desc">Align alternate dub audio to the video (only works for episodes that differ by intro length)</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sync-timing" ${dl.syncTiming?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Sync Full Quality Fallback</div><div class="setting-desc">Use full quality if sync fails</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sync-fallback" ${dl.syncTimingFullQualityFallback?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Sync HW Accel</div><div class="setting-desc">Hardware acceleration for sync (GPUs the container can access)</div></div><select class="form-select mw-240" id="setting-sync-hwaccel" data-saved="${escapeHtmlAttribute(dl.syncHwAccel||'none')}"><option value="${escapeHtmlAttribute(dl.syncHwAccel||'none')}">${escapeHtml(dl.syncHwAccel||'none')}</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Sync HW Accel</div><div class="setting-desc">Hardware acceleration for sync (GPUs the container can access)</div></div><select class="form-select" id="setting-sync-hwaccel" data-saved="${escapeHtmlAttribute(dl.syncHwAccel||'none')}"><option value="${escapeHtmlAttribute(dl.syncHwAccel||'none')}">${escapeHtml(dl.syncHwAccel||'None')}</option></select></div>
                             </div>
                         </div>
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Additional Options</span><span class="settings-section-desc">Extra muxing options</span></div>
                             <div class="settings-section-body">
-                                <div class="setting-row"><div><div class="setting-label">Additional MKVMerge Options</div></div></div>
-                                ${renderListInput('setting-mkvmerge', dl.mkvmergeOptions, '--option')}
-                                <div class="setting-row mt-10"><div><div class="setting-label">Additional FFMpeg Options</div></div></div>
-                                ${renderListInput('setting-ffmpeg', dl.ffmpegOptions, '-option')}
-                                <div class="setting-row mt-10"><div><div class="setting-label">Encoding: Enable</div></div><label class="toggle-switch"><input type="checkbox" id="setting-encode" ${dl.encodeEnabled?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Encoding Preset</div></div><div style="display:flex; gap:8px; align-items:center;"><select class="form-select mw-200" id="setting-encode-preset"><option value="${escapeHtmlAttribute(dl.encodingPreset || '')}">${escapeHtml(dl.encodingPreset || 'None')}</option></select><button class="header-btn" type="button" onclick="openPresetEditor()">Manage Presets</button></div></div>
+                                <div class="setting-row"><div><div class="setting-label">Additional MKVMerge Options</div></div>${renderListInput('setting-mkvmerge', dl.mkvmergeOptions, '--option')}</div>
+                                <div class="setting-row"><div><div class="setting-label">Additional FFmpeg Options</div></div>${renderListInput('setting-ffmpeg', dl.ffmpegOptions, '-option')}</div>
+                                <div class="setting-row"><div><div class="setting-label">Enable Encoding</div></div><label class="toggle-switch"><input type="checkbox" id="setting-encode" ${dl.encodeEnabled?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Encoding Preset</div></div><select class="form-select" id="setting-encode-preset"><option value="${escapeHtmlAttribute(dl.encodingPreset || '')}">${escapeHtml(dl.encodingPreset || 'None')}</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Custom Presets</div><div class="setting-desc">Create, edit or remove your own encoding presets</div></div><button class="header-btn" type="button" onclick="openPresetEditor()">Manage presets</button></div>
                             </div>
                         </div>
                     `;
@@ -3904,9 +3926,9 @@
                                 <div class="setting-row"><div><div class="setting-label">Persist Queue</div><div class="setting-desc">Always on — the queue is saved to /config so downloads and transcodes resume automatically after a container restart.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-persist-queue" checked disabled><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Auto Download</div><div class="setting-desc">Start downloads automatically</div></div><label class="toggle-switch"><input type="checkbox" id="setting-auto-download" ${q.autoDownload?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Wait for Selected Languages</div><div class="setting-desc">Only queue if all selected languages available</div></div><label class="toggle-switch"><input type="checkbox" id="setting-queue-skip-missing" ${dl.downloadOnlyWithAllSelectedDubSub?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Simultaneous Processing Jobs</div><div class="setting-desc">How many downloads may be in the mux/encode phase at once</div></div><input type="number" class="form-input w-80" id="setting-queue-proc-jobs" value="${escapeHtmlAttribute(q.simultaneousProcessingJobs||2)}" min="1"></div>
-                                <div class="setting-row"><div><div class="setting-label">Simultaneous Transcodes</div><div class="setting-desc">Max concurrent transcodes (the CPU-heavy encode step). Downloads/muxing stay parallel; only encoding is limited. Keep at 1 for software encoding; raise it for hardware encoders.</div></div><input type="number" class="form-input w-80" id="setting-queue-transcodes" value="${escapeHtmlAttribute(q.maxSimultaneousTranscodes||1)}" min="1"></div>
-                                <div class="setting-row"><div><div class="setting-label">Queue File Path</div></div><input type="text" class="form-input w-250" id="setting-queue-path" value="${escapeHtmlAttribute(q.queueFilePath||'Cruncharr/queue.json')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Simultaneous Processing Jobs</div><div class="setting-desc">How many downloads may be in the mux/encode phase at once</div></div><input type="number" class="form-input" id="setting-queue-proc-jobs" value="${escapeHtmlAttribute(q.simultaneousProcessingJobs||2)}" min="1"></div>
+                                <div class="setting-row"><div><div class="setting-label">Simultaneous Transcodes</div><div class="setting-desc">Max concurrent transcodes (the CPU-heavy encode step). Downloads/muxing stay parallel; only encoding is limited. Keep at 1 for software encoding; raise it for hardware encoders.</div></div><input type="number" class="form-input" id="setting-queue-transcodes" value="${escapeHtmlAttribute(q.maxSimultaneousTranscodes||1)}" min="1"></div>
+                                <div class="setting-row"><div><div class="setting-label">Queue File Path</div></div><input type="text" class="form-input" id="setting-queue-path" value="${escapeHtmlAttribute(q.queueFilePath||'Cruncharr/queue.json')}"></div>
                             </div>
                         </div>
                     `;
@@ -3921,10 +3943,10 @@
                                 <div class="setting-row"><div><div class="setting-label">Remove Missing Episodes</div></div><label class="toggle-switch"><input type="checkbox" id="setting-remove-missing" ${h.removeMissingEpisodes?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Check Partial Downloads</div><div class="setting-desc">Track missing dubs/subs on downloaded episodes</div></div><label class="toggle-switch"><input type="checkbox" id="setting-history-partial" ${h.checkPartialDownloads!==false?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><label class="setting-label" for="setting-count-sonarr">Count Sonarr</label><div class="setting-desc">Include episodes with files in Sonarr in History’s available counts.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-count-sonarr" ${h.countSonarr ? 'checked' : ''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">History Language</div></div><select class="form-select mw-150" id="setting-history-lang">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${h.lang===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
-                                <div class="setting-row"><div><div class="setting-label">Auto Refresh Interval (minutes)</div><div class="setting-desc">Legacy bulk refresh of ALL History series. 0 disables this. Use the Scheduler tab for individual show subscriptions.</div></div><input type="number" class="form-input w-100" id="setting-history-interval" value="${escapeHtmlAttribute(h.autoRefreshIntervalMinutes||0)}" min="0"></div>
-                                <div class="setting-row"><div><div class="setting-label">Auto Refresh Mode</div><div class="setting-desc">Fast New Releases checks Crunchyroll's release feed; the other modes refresh tracked History series.</div></div><select class="form-select mw-150" id="setting-history-mode"><option value="0" ${h.autoRefreshMode===0?'selected':''}>Default All</option><option value="1" ${h.autoRefreshMode===1?'selected':''}>With Missing Episodes</option><option value="50" ${h.autoRefreshMode===50?'selected':''}>Fast New Releases</option></select></div>
-                                <div class="setting-row"><div><div class="setting-label">Bulk-add Missing History Episodes</div><div class="setting-desc">After each legacy bulk refresh, queue missing episodes from ALL History series using season/series language overrides. Enable Queue → Auto Download if they should start without manual approval.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-history-auto-add" ${h.autoRefreshAddToQueue!==false?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">History Language</div></div><select class="form-select" id="setting-history-lang">${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${h.lang===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Auto Refresh Interval (minutes)</div><div class="setting-desc">Legacy bulk refresh of ALL History series. 0 disables this. Use the Scheduler tab for individual show subscriptions.</div></div><input type="number" class="form-input" id="setting-history-interval" value="${escapeHtmlAttribute(h.autoRefreshIntervalMinutes||0)}" min="0"></div>
+                                <div class="setting-row"><div><div class="setting-label">Auto Refresh Mode</div><div class="setting-desc">Fast New Releases checks Crunchyroll's release feed; the other modes refresh tracked History series.</div></div><select class="form-select" id="setting-history-mode"><option value="0" ${h.autoRefreshMode===0?'selected':''}>Default All</option><option value="1" ${h.autoRefreshMode===1?'selected':''}>With Missing Episodes</option><option value="50" ${h.autoRefreshMode===50?'selected':''}>Fast New Releases</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Bulk-Add Missing History Episodes</div><div class="setting-desc">After each legacy bulk refresh, queue missing episodes from ALL History series using season/series language overrides. Enable Queue → Auto Download if they should start without manual approval.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-history-auto-add" ${h.autoRefreshAddToQueue!==false?'checked':''}><span class="toggle-slider"></span></label></div>
 
                             </div>
                         </div>
@@ -3935,25 +3957,31 @@
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Sonarr Settings</span><span class="settings-section-desc">Sonarr integration</span></div>
                             <div class="settings-section-body">
-                                <div id="sonarr-disabled-banner" style="display:${s.enabled?'none':'block'}; margin:0 0 10px; padding:10px 12px; border:1px solid var(--accent-red); border-radius:6px; background:rgba(220,53,69,0.08); font-size:0.85em; line-height:1.4;">
-                                    <strong>Sonarr is disabled.</strong> The settings below — including <em>Use TVDB Numbering</em> — do nothing until you enable Sonarr, fill in Host / Port / API Key, and <em>Test Connection</em> succeeds. With Sonarr off, filenames use Crunchyroll's own numbering and titles.
+                                <div id="sonarr-disabled-banner" class="notice error" ${s.enabled ? 'hidden' : ''}>
+                                    <strong>Sonarr is disabled.</strong> The settings below — including <em>Use TVDB Numbering</em> — do nothing until you enable Sonarr, fill in Host / Port / API Key, and <em>Test connection</em> succeeds. With Sonarr off, filenames use Crunchyroll's own numbering and titles.
                                 </div>
                                 <div class="setting-row"><div><div class="setting-label">Enabled</div><div class="setting-desc">Connect to a Sonarr server so the options below can use its data</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sonarr-enabled" ${s.enabled?'checked':''} onchange="updateSonarrGating()"><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Host</div></div><input type="text" class="form-input w-200" id="setting-sonarr-host" value="${escapeHtmlAttribute(s.host||'')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Port</div></div><input type="number" class="form-input w-100" id="setting-sonarr-port" value="${escapeHtmlAttribute(s.port||0)}"></div>
-                                <div class="setting-row"><div><div class="setting-label">API Key</div></div><input type="text" class="form-input w-250" id="setting-sonarr-apikey" value="${escapeHtmlAttribute(s.apiKey||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Host</div></div><input type="text" class="form-input" id="setting-sonarr-host" value="${escapeHtmlAttribute(s.host||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Port</div></div><input type="number" class="form-input" id="setting-sonarr-port" value="${escapeHtmlAttribute(s.port||0)}"></div>
+                                <div class="setting-row"><div><div class="setting-label">API Key</div></div><input type="text" class="form-input" id="setting-sonarr-apikey" value="${escapeHtmlAttribute(s.apiKey||'')}"></div>
                                 <div class="setting-row"><div><div class="setting-label">Use SSL</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sonarr-ssl" ${s.useSsl?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">URL Base</div></div><input type="text" class="form-input w-200" id="setting-sonarr-urlbase" value="${escapeHtmlAttribute(s.urlBase||'')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Register Cruncharr downloads in Sonarr</div><div class="setting-desc">Add the series before downloading and submit completed files for import. Newly added series start unmonitored, with no automatic search.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sonarr-auto-add" ${s.autoAddSeries!==false?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">URL Base</div></div><input type="text" class="form-input" id="setting-sonarr-urlbase" value="${escapeHtmlAttribute(s.urlBase||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Register Cruncharr Downloads in Sonarr</div><div class="setting-desc">Add the series before downloading and submit completed files for import. Newly added series start unmonitored, with no automatic search.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sonarr-auto-add" ${s.autoAddSeries!==false?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Use Sonarr without Premium</div><div class="setting-desc">Send selected episodes to Sonarr when Crunchyroll Premium is unavailable. Sonarr monitors and searches those episodes using its configured sources.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sonarr-guest-search" ${s.searchWithoutPremium!==false?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Turn off Sonarr monitoring for Premium requests</div><div class="setting-desc">Also turn off monitoring for an existing show while Cruncharr supplies it, and for each episode while it waits in the Cruncharr queue. An episode is monitored again once its file is imported, or if its download fails or is removed. Downloads already queued in Sonarr are unaffected.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sonarr-unmonitor" ${s.unmonitorPremiumRequests!==false?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Quality profile for new Sonarr series</div><div class="setting-desc">Automatic uses the most common profile in the current Sonarr library.</div></div><select class="form-select" id="setting-sonarr-profile"><option value="${Number(s.qualityProfileId)||0}">${s.qualityProfileId?'Saved profile':'Automatic'}</option></select></div>
-                                <div class="setting-row"><div><div class="setting-label">Root folder for new Sonarr series</div><div class="setting-desc">Automatic uses the folder containing the most existing Sonarr series.</div></div><select class="form-select" id="setting-sonarr-root"><option value="${escapeHtmlAttribute(s.rootFolderPath||'')}">${escapeHtml(s.rootFolderPath||'Automatic')}</option></select></div>
-                                <div class="setting-row"><div><div class="setting-label">Cruncharr download folder as seen by Sonarr</div><div class="setting-desc">Leave blank when both apps see the same paths. Otherwise enter Sonarr's path to Cruncharr's download folder. Imports copy files into Sonarr's library.</div></div><input class="form-input w-300" id="setting-sonarr-download-path" value="${escapeHtmlAttribute(s.downloadPath||'')}" placeholder="Same path in both apps"></div>
-                                <div class="setting-row"><div id="sonarr-request-status" role="status">Loading Sonarr request status…</div><button class="header-btn" onclick="loadSonarrRequestSettings()">Refresh status</button></div>
-                                <div class="setting-row" id="sonarr-numbering-row"><div><div class="setting-label">Use Sonarr Naming / TVDB Numbering</div><div class="setting-desc">Use the matched Sonarr series path/title, naming replacements, season-folder format, TVDB season/episode numbers, and Sonarr episode title. If a saved Sonarr match is temporarily unavailable, the download retries instead of writing a differently named fallback. <span id="sonarr-numbering-warn" style="color:var(--accent-red); display:${s.enabled?'none':'inline'};">Requires Sonarr to be enabled and connected above.</span></div></div><label class="toggle-switch"><input type="checkbox" id="setting-sonarr-numbering" ${s.useSonarrNumbering?'checked':''} ${s.enabled?'':'disabled'}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Connection</div><div class="setting-desc">Verify host, port and API key against your Sonarr server</div></div><button class="header-btn" id="sonarr-test-btn" onclick="testSonarrConnection()">Test Connection</button></div>
-                                <div class="setting-row" id="sonarr-test-result" style="display:none;"><div id="sonarr-test-msg" style="font-size:0.85em;"></div></div>
+                                <div class="setting-row"><div><div class="setting-label">Turn Off Sonarr Monitoring for Premium Requests</div><div class="setting-desc">Also turn off monitoring for an existing show while Cruncharr supplies it, and for each episode while it waits in the Cruncharr queue. An episode is monitored again once its file is imported, or if its download fails or is removed. Downloads already queued in Sonarr are unaffected.</div></div><label class="toggle-switch"><input type="checkbox" id="setting-sonarr-unmonitor" ${s.unmonitorPremiumRequests!==false?'checked':''}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Quality Profile for New Sonarr Series</div><div class="setting-desc">Automatic uses the most common profile in the current Sonarr library.</div></div><select class="form-select" id="setting-sonarr-profile"><option value="${Number(s.qualityProfileId)||0}">${s.qualityProfileId?'Saved profile':'Automatic'}</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Root Folder for New Sonarr Series</div><div class="setting-desc">Automatic uses the folder containing the most existing Sonarr series.</div></div><select class="form-select" id="setting-sonarr-root"><option value="${escapeHtmlAttribute(s.rootFolderPath||'')}">${escapeHtml(s.rootFolderPath||'Automatic')}</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Cruncharr Download Folder as Seen by Sonarr</div><div class="setting-desc">Leave blank when both apps see the same paths. Otherwise enter Sonarr's path to Cruncharr's download folder. Imports copy files into Sonarr's library.</div></div><input class="form-input" id="setting-sonarr-download-path" value="${escapeHtmlAttribute(s.downloadPath||'')}" placeholder="Same path in both apps"></div>
+                                <div class="setting-row" id="sonarr-numbering-row"><div><div class="setting-label">Use Sonarr Naming / TVDB Numbering</div><div class="setting-desc">Use the matched Sonarr series path/title, naming replacements, season-folder format, TVDB season/episode numbers, and Sonarr episode title. If a saved Sonarr match is temporarily unavailable, the download retries instead of writing a differently named fallback. <span id="sonarr-numbering-warn" class="text-error" ${s.enabled ? 'hidden' : ''}>Requires Sonarr to be enabled and connected above.</span></div></div><label class="toggle-switch"><input type="checkbox" id="setting-sonarr-numbering" ${s.useSonarrNumbering?'checked':''} ${s.enabled?'':'disabled'}><span class="toggle-slider"></span></label></div>
+                                <div class="setting-row"><div><div class="setting-label">Connection</div><div class="setting-desc">Verify host, port and API key against your Sonarr server</div></div><button class="header-btn" id="sonarr-test-btn" onclick="testSonarrConnection()">Test connection</button></div>
+                                <div class="setting-row" id="sonarr-test-result" style="display:none;"><div id="sonarr-test-msg" class="info-line"></div></div>
+                            </div>
+                        </div>
+                        <div class="settings-section">
+                            <div class="settings-section-header"><span class="settings-section-title">Sonarr Requests</span><span class="settings-section-desc">Import progress of the shows Cruncharr sent to Sonarr</span></div>
+                            <div class="settings-section-body">
+                                <div class="setting-row"><div class="setting-desc">Counts are Sonarr's files out of its episodes for each show.</div><button class="header-btn" onclick="loadSonarrRequestSettings()">${icon('refresh')} Refresh status</button></div>
+                                <div id="sonarr-request-status" class="row-list" role="status"><div class="setting-note">Loading Sonarr request status…</div></div>
                             </div>
                         </div>
                     `;
@@ -3964,15 +3992,13 @@
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Webhook Configuration</span><span class="settings-section-desc">Configure webhook notifications</span></div>
                             <div class="settings-section-body">
-                                <div class="setting-row"><div><div class="setting-label">Webhook URL</div></div><input type="text" class="form-input w-300" id="setting-webhook-url" value="${escapeHtmlAttribute(n.webhookUrl||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Webhook URL</div></div><input type="text" class="form-input" id="setting-webhook-url" value="${escapeHtmlAttribute(n.webhookUrl||'')}"></div>
                                 <div class="setting-row"><div><div class="setting-label">Webhook Enabled</div></div><label class="toggle-switch"><input type="checkbox" id="setting-webhook-enabled" ${n.webhookEnabled?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Webhook Method</div></div><select class="form-select mw-100" id="setting-webhook-method"><option value="POST" ${n.webhookMethod==='POST'?'selected':''}>POST</option><option value="GET" ${n.webhookMethod==='GET'?'selected':''}>GET</option></select></div>
-                                <div class="setting-row"><div><div class="setting-label">Webhook Content-Type</div></div><input type="text" class="form-input w-200" id="setting-webhook-ct" value="${escapeHtmlAttribute(n.webhookContentType||'application/json')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Webhook Headers</div><div class="setting-desc">One header per line (Key: Value)</div></div><textarea class="form-input w-300" id="setting-webhook-headers" rows="3">${escapeHtml(n.webhookHeaders?Object.entries(n.webhookHeaders).map(([k,v])=>k+': '+v).join('\n'):'')}</textarea></div>
-                                <div class="setting-row"><div><div class="setting-label">Webhook Body Template</div></div><textarea class="form-input w-300" id="setting-webhook-body" rows="3">${escapeHtml(n.webhookBodyTemplate||'')}</textarea></div>
-                                <div class="mt-10">
-                                    <button class="header-btn" onclick="testWebhook()">Test Webhook</button>
-                                </div>
+                                <div class="setting-row"><div><div class="setting-label">Webhook Method</div></div><select class="form-select" id="setting-webhook-method"><option value="POST" ${n.webhookMethod==='POST'?'selected':''}>POST</option><option value="GET" ${n.webhookMethod==='GET'?'selected':''}>GET</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Webhook Content-Type</div></div><input type="text" class="form-input" id="setting-webhook-ct" value="${escapeHtmlAttribute(n.webhookContentType||'application/json')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Webhook Headers</div><div class="setting-desc">One header per line (Key: Value)</div></div><textarea class="form-input" id="setting-webhook-headers" rows="3">${escapeHtml(n.webhookHeaders?Object.entries(n.webhookHeaders).map(([k,v])=>k+': '+v).join('\n'):'')}</textarea></div>
+                                <div class="setting-row"><div><div class="setting-label">Webhook Body Template</div></div><textarea class="form-input" id="setting-webhook-body" rows="3">${escapeHtml(n.webhookBodyTemplate||'')}</textarea></div>
+                                <div class="setting-row"><div><div class="setting-label">Connection</div><div class="setting-desc">Send a test message to the webhook URL</div></div><button class="header-btn" onclick="testWebhook()">Test webhook</button></div>
                             </div>
                         </div>
                         <div class="settings-section">
@@ -3994,10 +4020,10 @@
                                 <div class="setting-row"><div><div class="setting-label">Enabled</div></div><label class="toggle-switch"><input type="checkbox" id="setting-proxy-enabled" ${p.enabled?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Proxy All Traffic</div><div class="setting-desc">Off = only Crunchyroll traffic uses the proxy</div></div><label class="toggle-switch"><input type="checkbox" id="setting-proxy-all-traffic" ${p.allTraffic!==false?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">SOCKS Proxy</div></div><label class="toggle-switch"><input type="checkbox" id="setting-proxy-socks" ${p.socks?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Host</div></div><input type="text" class="form-input w-200" id="setting-proxy-host" value="${escapeHtmlAttribute(p.host||'')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Port</div></div><input type="number" class="form-input w-100" id="setting-proxy-port" value="${escapeHtmlAttribute(p.port||0)}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Username</div></div><input type="text" class="form-input w-200" id="setting-proxy-user" value="${escapeHtmlAttribute(p.username||'')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Password</div></div><input type="password" class="form-input w-200" id="setting-proxy-pass" value="${escapeHtmlAttribute(p.password||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Host</div></div><input type="text" class="form-input" id="setting-proxy-host" value="${escapeHtmlAttribute(p.host||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Port</div></div><input type="number" class="form-input" id="setting-proxy-port" value="${escapeHtmlAttribute(p.port||0)}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Username</div></div><input type="text" class="form-input" id="setting-proxy-user" value="${escapeHtmlAttribute(p.username||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Password</div></div><input type="password" class="form-input" id="setting-proxy-pass" value="${escapeHtmlAttribute(p.password||'')}"></div>
                             </div>
                         </div>
                     `;
@@ -4008,8 +4034,8 @@
                             <div class="settings-section-header"><span class="settings-section-title">FlareSolverr Settings</span><span class="settings-section-desc">Cloudflare bypass configuration</span></div>
                             <div class="settings-section-body">
                                 <div class="setting-row"><div><div class="setting-label">Enabled</div></div><label class="toggle-switch"><input type="checkbox" id="setting-flare-enabled" ${f.enabled?'checked':''}><span class="toggle-slider"></span></label></div>
-                                <div class="setting-row"><div><div class="setting-label">Host</div></div><input type="text" class="form-input w-200" id="setting-flare-host" value="${escapeHtmlAttribute(f.host||'localhost')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Port</div></div><input type="number" class="form-input w-100" id="setting-flare-port" value="${escapeHtmlAttribute(f.port||0)}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Host</div></div><input type="text" class="form-input" id="setting-flare-host" value="${escapeHtmlAttribute(f.host||'localhost')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Port</div></div><input type="number" class="form-input" id="setting-flare-port" value="${escapeHtmlAttribute(f.port||0)}"></div>
                                 <div class="setting-row"><div><div class="setting-label">Use SSL</div></div><label class="toggle-switch"><input type="checkbox" id="setting-flare-ssl" ${f.useSsl?'checked':''}><span class="toggle-slider"></span></label></div>
                             </div>
                         </div>
@@ -4020,8 +4046,8 @@
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Calendar Settings</span><span class="settings-section-desc">Calendar display options</span></div>
                             <div class="settings-section-body">
-                                <div class="setting-row"><div><div class="setting-label">Calendar Language</div></div><select class="form-select mw-150" id="setting-cal-lang">${CALENDAR_LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(cal.language||'').toLowerCase()===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
-                                <div class="setting-row"><div><div class="setting-label">Dub Filter</div><div class="setting-desc">Only show episodes with this audio language</div></div><select class="form-select mw-170" id="setting-cal-dub-filter"><option value="none" ${(!cal.dubFilter||cal.dubFilter==='none'||cal.dubFilter==='dubbed'||cal.dubFilter==='subbed')?'selected':''}>All Languages</option>${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${cal.dubFilter===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Calendar Language</div></div><select class="form-select" id="setting-cal-lang">${CALENDAR_LANG_OPTIONS.map(o=>`<option value="${o.value}" ${(cal.language||'').toLowerCase()===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
+                                <div class="setting-row"><div><div class="setting-label">Dub Filter</div><div class="setting-desc">Only show episodes with this audio language</div></div><select class="form-select" id="setting-cal-dub-filter"><option value="none" ${(!cal.dubFilter||cal.dubFilter==='none'||cal.dubFilter==='dubbed'||cal.dubFilter==='subbed')?'selected':''}>All Languages</option>${LANG_OPTIONS.map(o=>`<option value="${o.value}" ${cal.dubFilter===o.value?'selected':''}>${o.label}</option>`).join('')}</select></div>
                                 <div class="setting-row"><div><div class="setting-label">Hide Dubs</div></div><label class="toggle-switch"><input type="checkbox" id="setting-cal-hide-dubs" ${cal.hideDubs?'checked':''}><span class="toggle-slider"></span></label></div>
                                 <div class="setting-row"><div><div class="setting-label">Show History Marks</div><div class="setting-desc">Mark calendar episodes that are in your history</div></div><label class="toggle-switch"><input type="checkbox" id="setting-cal-history-mark" ${cal.showHistoryMark!==false?'checked':''}><span class="toggle-slider"></span></label></div>
                             </div>
@@ -4040,11 +4066,11 @@
                         <div class="settings-section">
                             <div class="settings-section-header"><span class="settings-section-title">Appearance Settings</span><span class="settings-section-desc">Customize the UI</span></div>
                             <div class="settings-section-body">
-                                <div class="setting-row"><div><div class="setting-label">Theme</div></div><select class="form-select mw-150" id="setting-theme" onchange="if(config){config.appearance=config.appearance||{};config.appearance.theme=this.value;applyTheme();}"><option value="System" ${a.theme==='System'?'selected':''}>System</option><option value="Dark" ${a.theme==='Dark'?'selected':''}>Dark</option><option value="Light" ${a.theme==='Light'?'selected':''}>Light</option><option value="Cinematic" ${a.theme==='Cinematic'?'selected':''}>Cinematic</option><option value="AMOLED" ${a.theme==='AMOLED'?'selected':''}>AMOLED</option><option value="Nebula" ${a.theme==='Nebula'?'selected':''}>Nebula</option><option value="Seerr" ${a.theme==='Seerr'?'selected':''}>Seerr</option><option value="Sonarr" ${a.theme==='Sonarr'?'selected':''}>Sonarr</option></select></div>
-                                <div class="setting-row"><div><div class="setting-label">Accent Color</div></div><input type="color" class="form-input w-80" id="setting-accent" value="${escapeHtmlAttribute(a.accentColor||'#F47521')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Background Image Path</div><div class="setting-desc">JPG, PNG, WebP or GIF file inside the container (for example /config/background.jpg).</div></div><input type="text" class="form-input w-300" id="setting-bg-path" value="${escapeHtmlAttribute(a.backgroundImagePath||'')}"></div>
-                                <div class="setting-row"><div><div class="setting-label">Background Opacity</div></div><input type="number" class="form-input w-100" id="setting-bg-opacity" value="${escapeHtmlAttribute(a.backgroundImageOpacity ?? 0.5)}" min="0" max="1" step="0.1"></div>
-                                <div class="setting-row"><div><div class="setting-label">Background Blur Radius</div></div><input type="number" class="form-input w-100" id="setting-bg-blur" value="${escapeHtmlAttribute(a.backgroundImageBlurRadius ?? 10)}" min="0"></div>
+                                <div class="setting-row"><div><div class="setting-label">Theme</div></div><select class="form-select" id="setting-theme" onchange="if(config){config.appearance=config.appearance||{};config.appearance.theme=this.value;applyTheme();}"><option value="System" ${a.theme==='System'?'selected':''}>System</option><option value="Dark" ${a.theme==='Dark'?'selected':''}>Dark</option><option value="Light" ${a.theme==='Light'?'selected':''}>Light</option><option value="Cinematic" ${a.theme==='Cinematic'?'selected':''}>Cinematic</option><option value="AMOLED" ${a.theme==='AMOLED'?'selected':''}>AMOLED</option><option value="Nebula" ${a.theme==='Nebula'?'selected':''}>Nebula</option><option value="Seerr" ${a.theme==='Seerr'?'selected':''}>Seerr</option><option value="Sonarr" ${a.theme==='Sonarr'?'selected':''}>Sonarr</option></select></div>
+                                <div class="setting-row"><div><div class="setting-label">Accent Color</div></div><input type="color" class="form-input" id="setting-accent" value="${escapeHtmlAttribute(a.accentColor||'#F47521')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Background Image Path</div><div class="setting-desc">JPG, PNG, WebP or GIF file inside the container (for example /config/background.jpg).</div></div><input type="text" class="form-input" id="setting-bg-path" value="${escapeHtmlAttribute(a.backgroundImagePath||'')}"></div>
+                                <div class="setting-row"><div><div class="setting-label">Background Opacity</div></div><input type="number" class="form-input" id="setting-bg-opacity" value="${escapeHtmlAttribute(a.backgroundImageOpacity ?? 0.5)}" min="0" max="1" step="0.1"></div>
+                                <div class="setting-row"><div><div class="setting-label">Background Blur Radius</div></div><input type="number" class="form-input" id="setting-bg-blur" value="${escapeHtmlAttribute(a.backgroundImageBlurRadius ?? 10)}" min="0"></div>
                             </div>
                         </div>
                     `;
@@ -4093,7 +4119,7 @@
         // Named themes -> data-theme attribute. "Dark" is the default :root (no attr).
         // "System" sets data-theme="system" and lets CSS follow prefers-color-scheme.
         const THEME_ATTR = { 'System': 'system', 'Light': 'light', 'AMOLED': 'amoled', 'Cinematic': 'cinematic', 'Nebula': 'nebula', 'Seerr': 'seerr', 'Sonarr': 'sonarr' };
-        const CUSTOM_ACCENT_TOKENS = ['--accent', '--accent-bright', '--accent-soft', '--accent-softer', '--accent-glow', '--accent-grad', '--shadow-glow', '--on-accent'];
+        const CUSTOM_ACCENT_TOKENS = ['--accent', '--title-color', '--accent-soft', '--accent-fill', '--accent-fill-hover', '--accent-grad', '--on-accent'];
         function applyTheme() {
             const theme = config?.appearance?.theme || 'System';
             const attr = THEME_ATTR[theme];
@@ -4115,7 +4141,6 @@
                 document.body.prepend(background);
             }
             background.style.display = appearance.backgroundImagePath ? 'block' : 'none';
-            document.body.classList.toggle('has-custom-background', !!appearance.backgroundImagePath);
             if (appearance.backgroundImagePath) {
                 const src = '/api/v1/config/background?path=' + encodeURIComponent(appearance.backgroundImagePath);
                 if (background.dataset.source !== src) {
@@ -4130,7 +4155,7 @@
                 background.style.opacity = appearance.backgroundImageOpacity ?? 0.5;
                 background.style.filter = `blur(${appearance.backgroundImageBlurRadius ?? 10}px)`;
             }
-            // A custom accent also recolours the tokens derived from it (fills, glows, gradient);
+            // A custom accent also recolours the tokens derived from it (fills, gradient);
             // setting only --accent left them in the theme's own colour.
             const accentColor = config?.appearance?.accentColor;
             const rootStyle = document.documentElement.style;
@@ -4140,12 +4165,11 @@
             if (rgb) {
                 const alpha = a => `rgba(${rgb.join(', ')}, ${a})`;
                 rootStyle.setProperty('--accent', accentColor);
-                rootStyle.setProperty('--accent-bright', accentColor);
+                rootStyle.setProperty('--title-color', accentColor);
                 rootStyle.setProperty('--accent-soft', alpha(0.16));
-                rootStyle.setProperty('--accent-softer', alpha(0.08));
-                rootStyle.setProperty('--accent-glow', alpha(0.40));
+                rootStyle.setProperty('--accent-fill', accentColor);
+                rootStyle.setProperty('--accent-fill-hover', alpha(0.85));
                 rootStyle.setProperty('--accent-grad', `linear-gradient(135deg, ${accentColor}, ${alpha(0.78)})`);
-                rootStyle.setProperty('--shadow-glow', `0 8px 30px ${alpha(0.30)}`);
                 // Black or white text on the accent, whichever reads better (WCAG relative luminance).
                 const [r, g, b] = rgb.map(c => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
                 rootStyle.setProperty('--on-accent', 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#0a0a0a' : '#ffffff');
@@ -4923,31 +4947,37 @@
             }
         }
 
-        function showHistoryMaintenanceMenu(e) {
-            const existing = document.getElementById('maintenance-dropdown');
-            if (existing) { removeDropdown('maintenance-dropdown'); return; }
-
-            const btn = e?.target?.closest('.toolbar-btn');
+        // Opens a menu under the clicked button and keeps it on screen. Clicking again closes it.
+        // `items` are { icon, label, action }.
+        function toggleDropdown(id, event, items) {
+            if (document.getElementById(id)) { removeDropdown(id); return; }
             const dropdown = document.createElement('div');
-            dropdown.id = 'maintenance-dropdown';
+            dropdown.id = id;
             dropdown.className = 'dropdown-menu active';
-            dropdown.style.position = 'absolute';
-            dropdown.style.top = (btn.offsetTop + btn.offsetHeight + 5) + 'px';
-            dropdown.style.left = btn.offsetLeft + 'px';
-            dropdown.innerHTML = `
-                <div class="dropdown-item" onclick="cleanupUnavailableEpisodes(); removeDropdown('maintenance-dropdown');">
-                    <span>&#128465;</span> Remove Unavailable Episodes
-                </div>
-                <div class="dropdown-item" onclick="sortHistory(); removeDropdown('maintenance-dropdown');">
-                    <span>&#8645;</span> Sort History
-                </div>
-                <div class="dropdown-divider"></div>
-                <div class="dropdown-item" onclick="refreshAllSeries(); removeDropdown('maintenance-dropdown');">
-                    <span>&#128260;</span> Refresh All Series
-                </div>
-            `;
+            for (const item of items) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'dropdown-item';
+                button.innerHTML = `${icon(item.icon)} ${item.label}`;
+                button.addEventListener('click', () => { removeDropdown(id); item.action(); });
+                dropdown.appendChild(button);
+            }
             document.body.appendChild(dropdown);
-            attachDropdownListener('maintenance-dropdown', dropdown);
+
+            const anchor = event.target.closest('button').getBoundingClientRect();
+            const left = Math.min(anchor.left, window.innerWidth - dropdown.offsetWidth - 8);
+            dropdown.style.top = `${anchor.bottom + 6}px`;
+            dropdown.style.left = `${Math.max(8, left)}px`;
+            document.getElementById('content')?.addEventListener('scroll', () => removeDropdown(id), { once: true });
+            attachDropdownListener(id, dropdown);
+        }
+
+        function showHistoryMaintenanceMenu(event) {
+            toggleDropdown('maintenance-dropdown', event, [
+                { icon: 'refresh', label: 'Refresh all series', action: refreshAllSeries },
+                { icon: 'sort', label: 'Sort saved history', action: sortHistory },
+                { icon: 'trash', label: 'Remove unavailable episodes', action: cleanupUnavailableEpisodes }
+            ]);
         }
 
         async function cleanupUnavailableEpisodes() {
@@ -4973,6 +5003,7 @@
                 const res = await fetch('/api/v1/history/sort', { method: 'POST' });
                 if (res.ok) {
                     showToast('History sorted', 'success');
+                    historySortField = '';
                     fetchHistoryData();
                 } else {
                     const err = await res.json().catch(() => ({}));
@@ -5004,44 +5035,32 @@
             fetchHistoryData();
         }
 
-        function toggleSortMenu(e) {
-            const existing = document.getElementById('sort-dropdown');
-            if (existing) { removeDropdown('sort-dropdown'); return; }
+        function toggleSortMenu(event) {
+            toggleDropdown('sort-dropdown', event, [
+                { icon: 'sort', label: 'Title, A to Z', action: () => sortHistoryBy('title') },
+                { icon: 'download', label: 'Missing episodes first', action: () => sortHistoryBy('status') }
+            ]);
+        }
 
-            const btn = e?.target?.closest('.toolbar-btn');
-            const dropdown = document.createElement('div');
-            dropdown.id = 'sort-dropdown';
-            dropdown.className = 'dropdown-menu active';
-            dropdown.style.position = 'absolute';
-            dropdown.style.top = (btn.offsetTop + btn.offsetHeight + 5) + 'px';
-            dropdown.style.left = btn.offsetLeft + 'px';
-            dropdown.innerHTML = `
-                <div class="dropdown-item" onclick="sortHistoryBy('title'); removeDropdown('sort-dropdown');">
-                    <span>&#128199;</span> By Title
-                </div>
-
-                <div class="dropdown-item" onclick="sortHistoryBy('status'); removeDropdown('sort-dropdown');">
-                    <span>&#9989;</span> By Status
-                </div>
-            `;
-            document.body.appendChild(dropdown);
-            attachDropdownListener('sort-dropdown', dropdown);
+        // Applied to every refresh as well, so polling does not undo the order the user picked.
+        function sortedHistory(series) {
+            if (historySortField === 'title') {
+                return [...series].sort((a, b) => (a.seriesTitle || '').localeCompare(b.seriesTitle || ''));
+            }
+            if (historySortField === 'status') {
+                const completeness = item => {
+                    const have = seriesHaveCount(item), total = seriesTotalCount(item);
+                    if (total > 0 && have >= total) return 2;
+                    return have > 0 ? 1 : 0;
+                };
+                return [...series].sort((a, b) => completeness(a) - completeness(b));
+            }
+            return series;
         }
 
         function sortHistoryBy(field) {
-            if (!historyData) return;
-            historyData = [...historyData].sort((a, b) => {
-                if (field === 'title') return (a.seriesTitle || '').localeCompare(b.seriesTitle || '');
-
-                if (field === 'status') {
-                    const aHave = seriesHaveCount(a), aTot = seriesTotalCount(a);
-                    const bHave = seriesHaveCount(b), bTot = seriesTotalCount(b);
-                    const aStatus = aTot > 0 && aHave >= aTot ? 2 : aHave > 0 ? 1 : 0;
-                    const bStatus = bTot > 0 && bHave >= bTot ? 2 : bHave > 0 ? 1 : 0;
-                    return aStatus - bStatus;
-                }
-                return 0;
-            });
+            historySortField = field;
+            historyData = sortedHistory(historyData);
             renderHistoryContent();
             showToast(`Sorted by ${field}`, 'success');
         }
@@ -5103,10 +5122,10 @@
         function getEpisodeDownloadStatus(episode, series) {
             const countsAsHave = episodeIsHave(episode, series);
             if (countsAsHave && episode.wasDownloaded && isEpisodePartiallyDownloaded(episode)) {
-                return { class: 'status-partial', icon: '&#10004;' };
+                return { class: 'status-partial', icon: icon('check') };
             }
             if (countsAsHave) {
-                return { class: 'status-full', icon: '&#10004;' };
+                return { class: 'status-full', icon: icon('check') };
             }
             return { class: 'status-none', icon: '' };
         }
@@ -5164,11 +5183,11 @@
             if (modalTitle) modalTitle.textContent = series.seriesTitle || 'Series Details';
             if (modalBody) modalBody.innerHTML = '<div class="loading"><div class="spinner"></div>Loading episodes...</div>';
             if (modalFooter) modalFooter.innerHTML = `
-                <button class="header-btn" onclick="closeModal()">Close</button>
-                <button class="header-btn" onclick="refreshSeries('${escapeJsString(seriesId)}')">Refresh Series</button>
-                <button class="header-btn" onclick="showSeriesSettingsOverride('${escapeJsString(seriesId)}')">Settings</button>
-                ${series.sonarrSeriesId ? `<button class="header-btn" onclick="matchEpisodesForSeries('${escapeJsString(seriesId)}'); closeModal();">Match Episodes</button>` : ''}
-                <button class="header-btn danger" onclick="removeSeriesFromHistory('${escapeJsString(seriesId)}', '${escapeJsString(series.seriesTitle || '')}')">Remove from History</button>
+                <button class="header-btn desktop-only" onclick="closeModal()">Close</button>
+                <button class="header-btn" onclick="refreshSeries('${escapeJsString(seriesId)}')">${icon('refresh')} Refresh</button>
+                <button class="header-btn" onclick="showSeriesSettingsOverride('${escapeJsString(seriesId)}')">${icon('sliders')} Settings</button>
+                ${series.sonarrSeriesId ? `<button class="header-btn" onclick="matchEpisodesForSeries('${escapeJsString(seriesId)}'); closeModal();">${icon('link')} Match episodes</button>` : ''}
+                <button class="header-btn danger" onclick="removeSeriesFromHistory('${escapeJsString(seriesId)}', '${escapeJsString(series.seriesTitle || '')}')">${icon('trash')} Remove from history</button>
             `;
             if (modalEl) modalEl.classList.add('active');
 
@@ -5214,18 +5233,14 @@
             
             let html = `
                 <div class="history-detail-header">
-                    <div class="history-detail-poster">
-                        ${series.thumbnailImageUrl && isSafeUrl(series.thumbnailImageUrl) ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(series.thumbnailImageUrl)} alt="" onerror="this.outerHTML='📺'">` : '📺'}
-                    </div>
+                    <div class="history-detail-poster">${artwork(series.thumbnailImageUrl)}</div>
                     <div class="history-detail-info">
-                        <div class="history-detail-title">${escapeHtml(series.seriesTitle || 'Unknown')}</div>
-                        <div class="history-poster-meta" role="status">${historySonarrSummary(series)}</div>
-                        <button class="header-btn" data-schedule-series="${escapeHtmlAttribute(series.seriesId)}" onclick="toggleSeriesSchedule(this)">Schedule new episodes</button>
-                        <div class="history-detail-meta">${escapeHtml(series.seriesDescription || '')}</div>
-                        <div class="mt-10">
-                            <div style="font-size:0.8em; color:var(--text-muted); margin-bottom:4px;">Episodes:</div>
-                            <div>${seriesHaveCount(series)} / ${seriesTotalCount(series)} available${series.hasNewEpisodes ? ' <span class="lang-badge selected">New</span>' : ''}</div>
+                        <div class="history-detail-stats" role="status">
+                            <span>${historyProgressText(series)}</span>
+                            ${series.hasNewEpisodes ? '<span class="badge badge-new">New</span>' : ''}
                         </div>
+                        <div class="history-detail-meta">${escapeHtml(series.seriesDescription || '')}</div>
+                        <button class="header-btn" data-schedule-series="${escapeHtmlAttribute(series.seriesId)}" onclick="toggleSeriesSchedule(this)">Schedule new episodes</button>
                     </div>
                 </div>
             `;
@@ -5233,7 +5248,7 @@
             // Render seasons
             const seasons = series.seasons || [];
             if (seasons.length === 0) {
-                html += '<div class="empty-state"><div class="empty-state-title">No seasons found</div></div>';
+                html += emptyState('info', 'No seasons found');
                 body.innerHTML = html;
                 return;
             }
@@ -5242,11 +5257,11 @@
                 const seasonEpisodes = season.episodes || [];
                 const regularEpisodes = seasonEpisodes.filter(ep => !ep.specialEpisode);
                 const specialEpisodes = seasonEpisodes.filter(ep => ep.specialEpisode);
-                const regularHave = regularEpisodes.filter(ep => episodeIsHave(ep, series)).length;
-                const specialHave = specialEpisodes.filter(ep => episodeIsHave(ep, series)).length;
-                const seasonAvailability = specialEpisodes.length > 0
-                    ? `${regularHave}/${regularEpisodes.length} regular · ${specialHave}/${specialEpisodes.length} special`
-                    : `${regularHave}/${regularEpisodes.length} available`;
+                const availability = (episodes, noun) => `${episodes.filter(ep => episodeIsHave(ep, series)).length} of ${countLabel(episodes.length, noun)}`;
+                const seasonAvailability = [
+                    regularEpisodes.length || !specialEpisodes.length ? availability(regularEpisodes, 'episode') : '',
+                    specialEpisodes.length ? availability(specialEpisodes, 'special') : ''
+                ].filter(Boolean).join(' · ');
                 const episodesHtml = seasonEpisodes.map(ep => {
                     const status = getEpisodeDownloadStatus(ep, series);
                     const tooltip = getEpisodeStatusTooltip(ep, series);
@@ -5256,49 +5271,48 @@
                     const episodeIdentityLabel = ep.specialEpisode && ep.sonarrSeasonEpisodeText
                         ? `${ep.sonarrSeasonEpisodeText} · CR ${providerEpisodeLabel}`
                         : providerEpisodeLabel;
-                    // Sonarr per-episode indicator (mirrors the desktop app): green check when Sonarr
-                    // already has the file, otherwise a neutral Sonarr mark when it's tracked there.
-                    const sonarrTip = ep.sonarrEpisodeId
-                        ? (series.sonarrStatusUnavailable ? 'Sonarr status unavailable' : ep.sonarrHasFile ? 'In Sonarr — file present' : (ep.sonarrIsMonitored ? 'In Sonarr — monitored, missing' : 'In Sonarr'))
-                          + (ep.sonarrSeasonEpisodeText ? ` (${ep.sonarrSeasonEpisodeText})` : '')
+                    const sonarrTip = series.sonarrStatusUnavailable ? 'Sonarr status unavailable'
+                        : (ep.sonarrHasFile ? 'File in Sonarr' : ep.sonarrIsMonitored ? 'Monitored in Sonarr, no file yet' : 'In Sonarr, not monitored')
+                            + (ep.sonarrSeasonEpisodeText ? ` (${ep.sonarrSeasonEpisodeText})` : '');
+                    const sonarrLabel = ep.sonarrEpisodeId
+                        ? sonarrBadge('Sonarr', sonarrTip, ep.sonarrHasFile && !series.sonarrStatusUnavailable)
                         : '';
-                    const sonarrBadge = ep.sonarrEpisodeId
-                        ? `<span class="sonarr-ep-badge ${ep.sonarrHasFile ? 'has-file' : 'missing'}" title="${escapeHtmlAttribute(sonarrTip)}">${series.sonarrStatusUnavailable ? '? Sonarr' : ep.sonarrHasFile ? '&#10004; Sonarr' : '&#9679; Sonarr'}</span>`
-                        : '';
+                    const args = [series.seriesTitle, ep.episodeTitle, ep.thumbnailImageUrl].map(value => `'${escapeJsString(value || '')}'`).join(', ');
+                    const canDownload = !episodeHasCompletedArtifact(ep) && !series.sonarrStatusUnavailable;
 
                     return `
                         <div class="history-episode">
                             <div class="history-episode-number">${escapeHtml(episodeIdentityLabel)}</div>
                             <div class="history-episode-title">${escapeHtml(ep.episodeTitle || 'Unknown Episode')}${airStr ? `<span class="history-episode-airdate"> · ${escapeHtml(airStr)}</span>` : ''}</div>
                             <div class="history-episode-langs">
-                                ${sonarrBadge}
-                                ${plainDubLanguages(ep.downloadedDubLang).map(d => `<span class="lang-badge downloaded">${escapeHtml(d)}</span>`).join('')}
+                                ${sonarrLabel}
+                                ${plainDubLanguages(ep.downloadedDubLang).map(d => `<span class="lang-badge">${escapeHtml(d)}</span>`).join('')}
                             </div>
-                            <div class="history-episode-status">
-                                <div class="tooltip-container" tabindex="0" aria-label="${escapeHtmlAttribute(tooltip)}">
-                                    <div class="status-icon ${status.class}">${status.icon}</div>
-                                    <div class="tooltip-text">${escapeHtml(tooltip).replace(/\n/g, '<br>')}</div>
-                                </div>
+                            <div class="tooltip-container" tabindex="0" aria-label="${escapeHtmlAttribute(tooltip)}">
+                                <div class="status-icon ${status.class}">${status.icon}</div>
+                                <div class="tooltip-text">${escapeHtml(tooltip).replace(/\n/g, '<br>')}</div>
                             </div>
-                            ${!episodeHasCompletedArtifact(ep) && !series.sonarrStatusUnavailable ? `<button class="btn-icon" onclick="event.stopPropagation(); toggleEpisodeOptions(event, '${escapeJsString(series.seriesId)}', '${escapeJsString(season.seasonId)}', '${escapeJsString(ep.episodeId)}', '${escapeJsString(series.seriesTitle || '')}', '${escapeJsString(ep.episodeTitle || '')}', '${escapeJsString(ep.thumbnailImageUrl || '')}')" title="Pick dubs/subs">&#9881;</button><button class="btn-icon" onclick="event.stopPropagation(); addHistoryEpisodeToQueue('${escapeJsString(ep.episodeId)}', '${escapeJsString(series.seriesTitle || '')}', '${escapeJsString(ep.episodeTitle || '')}', '${escapeJsString(ep.thumbnailImageUrl || '')}')" title="Add to queue (default dubs/subs)">&#128229;</button>` : ''}
+                            <div class="history-episode-actions">
+                                ${canDownload ? `
+                                    <button class="btn-icon" onclick="toggleEpisodeOptions(event, '${escapeJsString(series.seriesId)}', '${escapeJsString(season.seasonId)}', '${escapeJsString(ep.episodeId)}', ${args})" title="Choose dubs and subtitles" aria-label="Choose dubs and subtitles">${icon('sliders')}</button>
+                                    <button class="btn-icon" onclick="addHistoryEpisodeToQueue('${escapeJsString(ep.episodeId)}', ${args})" title="Add to queue with the default dubs and subtitles" aria-label="Add to queue">${icon('download')}</button>` : ''}
+                            </div>
                         </div>
                     `;
                 }).join('');
                 
                 return `
                     <div class="history-season">
-                        <div class="history-season-header" onclick="toggleSeasonCollapse(this)">
-                            <div style="display:flex; align-items:center; gap:8px;">
-                                <span class="season-collapse-chevron" title="Collapse / expand episodes">&#9656;</span>
-                                <span class="history-season-title">${escapeHtml(season.seasonTitle || `Season ${season.seasonNum || 1}`)}</span>
-                                <span style="font-size:0.8em; color:var(--text-muted);">${seasonAvailability}</span>
-                            </div>
+                        <div class="history-season-header" onclick="this.parentElement.classList.toggle('open')">
+                            <span class="season-chevron">${icon('chevronRight')}</span>
+                            <span class="history-season-title">${escapeHtml(season.seasonTitle || `Season ${season.seasonNum || 1}`)}</span>
+                            <span class="hint">${seasonAvailability}</span>
                             <div class="history-season-actions">
-                                <button class="btn-icon" onclick="event.stopPropagation(); showSeasonSettingsOverride('${escapeJsString(season.seasonId)}')" title="Season settings">&#9881;</button>
-                                <button class="btn-icon" onclick="event.stopPropagation(); downloadSeason('${escapeJsString(series.seriesId)}', '${escapeJsString(season.seasonId)}')" title="Download whole season">&#11015;</button>
+                                <button class="btn-icon" onclick="event.stopPropagation(); showSeasonSettingsOverride('${escapeJsString(season.seasonId)}')" title="Season settings" aria-label="Season settings">${icon('sliders')}</button>
+                                <button class="btn-icon" onclick="event.stopPropagation(); downloadSeason('${escapeJsString(series.seriesId)}', '${escapeJsString(season.seasonId)}')" title="Download whole season" aria-label="Download whole season">${icon('download')}</button>
                             </div>
                         </div>
-                        <div class="history-season-body" style="display:none;">
+                        <div class="history-season-body">
                             ${episodesHtml}
                         </div>
                     </div>
@@ -5307,16 +5321,6 @@
             
             body.innerHTML = html;
             updateScheduleButtons();
-        }
-        
-        function toggleSeasonCollapse(header) {
-            const body = header.nextElementSibling;
-            if (body) {
-                const collapsed = body.style.display === 'none';
-                body.style.display = collapsed ? 'block' : 'none';
-                const chevron = header.querySelector('.season-collapse-chevron');
-                if (chevron) chevron.innerHTML = collapsed ? '&#9662;' : '&#9656;'; // down when open, right when collapsed
-            }
         }
         
         async function addHistoryEpisodeToQueue(episodeId, seriesTitle, episodeTitle, thumbnailUrl = '') {
@@ -5348,7 +5352,6 @@
             if (existing && existing.classList.contains('episode-options-panel')) { existing.remove(); return; }
             const panel = document.createElement('div');
             panel.className = 'episode-options-panel';
-            panel.style.cssText = 'padding:10px 14px; background:var(--card-bg,#1a1a1a); border:1px solid var(--border,#333); border-radius:6px; margin:2px 0 8px; font-size:0.85em;';
             panel.innerHTML = '<div class="loading"><div class="spinner"></div>Loading options…</div>';
             row.after(panel);
             try {
@@ -5362,16 +5365,19 @@
                 const overrideSubs = d.subList || d.SubList || [];
                 const defDubs = overrideDubs.length ? overrideDubs : (config?.download?.dubLanguages || ['ja-JP']);
                 const defSubs = overrideSubs.length ? overrideSubs : (config?.download?.softSubs || ['en-US']);
-                const cbs = (arr, defs, name) => arr.length
-                    ? arr.map(x => `<label style="margin:0 10px 4px 0; white-space:nowrap; display:inline-block;"><input type="checkbox" data-${name}="${escapeHtmlAttribute(x)}" ${defs.includes(x) ? 'checked' : ''}> ${escapeHtml(x)}</label>`).join('')
-                    : '<span class="hint">none available</span>';
+                const choices = (label, languages, selected, name) => `
+                    <div class="option-group">
+                        <strong>${label}</strong>
+                        ${languages.map(language => `<label class="checkbox-label"><input type="checkbox" data-${name}="${escapeHtmlAttribute(language)}" ${selected.includes(language) ? 'checked' : ''}> ${escapeHtml(languageName(language))}</label>`).join('')
+                            || '<span class="hint">None available</span>'}
+                    </div>`;
                 panel.innerHTML = `
-                    <div style="margin-bottom:6px;"><strong>Dubs</strong><br>${cbs(dubs, defDubs, 'dub')}</div>
-                    <div style="margin-bottom:8px;"><strong>Subtitles</strong><br>${cbs(subs, defSubs, 'sub')}</div>
-                    <button class="btn-icon" onclick="downloadEpisodeWithOptions(this, '${escapeJsString(episodeId)}', '${escapeJsString(seriesTitle)}', '${escapeJsString(episodeTitle)}', '${escapeJsString(thumbnailUrl)}')" title="Download with the selected dubs/subs">&#128229; Download selected</button>
+                    ${choices('Dubs', dubs, defDubs, 'dub')}
+                    ${choices('Subtitles', subs, defSubs, 'sub')}
+                    <button class="header-btn" onclick="downloadEpisodeWithOptions(this, '${escapeJsString(episodeId)}', '${escapeJsString(seriesTitle)}', '${escapeJsString(episodeTitle)}', '${escapeJsString(thumbnailUrl)}')">${icon('download')} Download selected</button>
                 `;
             } catch (e) {
-                panel.innerHTML = '<span class="hint" style="color:var(--accent-red);">Failed to load options for this episode</span>';
+                panel.innerHTML = '<span class="text-error">Failed to load options for this episode</span>';
             }
         }
 
@@ -5519,14 +5525,16 @@
                 : historyData;
             
             if (filtered.length === 0) {
-                popup.innerHTML = '<div style="padding:15px; color:var(--text-muted);">No matching series</div>';
+                popup.innerHTML = '<div class="popup-note">No matching series</div>';
                 return;
             }
             
             popup.innerHTML = filtered.slice(0, 10).map(item => `
-                <div class="search-result-item" onclick="showHistorySeriesDetail('${escapeJsString(item.seriesId)}'); closeHistorySearchPopup();" style="padding:10px;">
-                    <div style="font-weight:500;">${escapeHtml(item.seriesTitle || 'Unknown')}</div>
-                    <div style="font-size:0.8em; color:var(--text-secondary);">${escapeHtml((item.seriesDescription || '').substring(0, 60))}${(item.seriesDescription || '').length > 60 ? '...' : ''}</div>
+                <div class="search-result-item" onclick="showHistorySeriesDetail('${escapeJsString(item.seriesId)}'); closeHistorySearchPopup();">
+                    <div class="search-result-info">
+                        <div class="search-result-title">${escapeHtml(item.seriesTitle || 'Unknown')}</div>
+                        <div class="search-result-desc">${escapeHtml(item.seriesDescription || '')}</div>
+                    </div>
                 </div>
             `).join('');
         }
@@ -5567,32 +5575,14 @@
         // ================== SONARR MENU ==================
         
         function openSonarrMenu(event) {
-            event.stopPropagation();
-            const existing = document.getElementById('sonarr-dropdown');
-            if (existing) { removeDropdown('sonarr-dropdown'); return; }
-            
-            const btn = event.target.closest('.toolbar-btn');
-            const dropdown = document.createElement('div');
-            dropdown.id = 'sonarr-dropdown';
-            dropdown.className = 'dropdown-menu active';
-            dropdown.style.position = 'absolute';
-            dropdown.style.top = (btn.offsetTop + btn.offsetHeight + 5) + 'px';
-            dropdown.style.left = btn.offsetLeft + 'px';
-            dropdown.innerHTML = `
-                <div class="dropdown-item" onclick="matchAllSeriesSonarr(); removeDropdown('sonarr-dropdown');">
-                    <span>&#127758;</span> Match All Series
-                </div>
-                <div class="dropdown-divider"></div>
-                <div class="dropdown-item" onclick="fetchHistoryData(true); removeDropdown('sonarr-dropdown');">
-                    <span>&#128260;</span> Refresh History
-                </div>
-            `;
-            document.body.appendChild(dropdown);
-            attachDropdownListener('sonarr-dropdown', dropdown);
+            toggleDropdown('sonarr-dropdown', event, [
+                { icon: 'link', label: 'Match all series', action: matchAllSeriesSonarr },
+                { icon: 'refresh', label: 'Refresh Sonarr status', action: () => fetchHistoryData(true) }
+            ]);
         }
-        
+
         // One-shot-per-session background match so Sonarr data appears on the History page
-        // automatically (the manual "Match All Series" menu item still works for re-runs).
+        // automatically (the manual "Match all series" menu item still works for re-runs).
         async function maybeAutoMatchSonarr() {
             if (window._sonarrAutoMatched) return;
             if (!config?.sonarr?.enabled) return;
@@ -5604,7 +5594,7 @@
                     const data = await res.json().catch(() => ({}));
                     if (data && data.matched > 0) fetchHistoryData();
                 }
-            } catch (e) { /* silent; manual "Match All Series" remains available */ }
+            } catch (e) { /* silent; manual "Match all series" remains available */ }
         }
 
         async function matchAllSeriesSonarr() {
@@ -5665,7 +5655,7 @@
                 if (![...root.options].some(o => o.value === rootValue)) root.add(new Option('Saved folder unavailable', rootValue));
                 profile.value = profileValue;
                 root.value = rootValue;
-                status.innerHTML = requests.length ? requests.map(r => `<p><strong>${escapeHtml(r.title)}</strong>: ${escapeHtml(r.lastError || r.status)}<br><small>${Number(r.episodeFileCount)} / ${Number(r.episodeCount)} files · ${Number(r.pendingEpisodes)} episodes pending · ${Number(r.pendingImports)} imports pending</small></p>`).join('') : 'No Sonarr requests yet.';
+                status.innerHTML = requests.length ? requests.map(r => `<div class="row-item"><div class="row-text"><div class="row-title">${escapeHtml(r.title)}</div><div class="${r.lastError ? 'text-error' : 'hint'}">${escapeHtml(r.lastError || r.status)}</div></div><div class="hint">${Number(r.episodeFileCount)} of ${countLabel(Number(r.episodeCount), 'file')}${Number(r.pendingEpisodes) ? ` · ${countLabel(Number(r.pendingEpisodes), 'episode')} pending` : ''}${Number(r.pendingImports) ? ` · ${countLabel(Number(r.pendingImports), 'import')} pending` : ''}</div></div>`).join('') : '<div class="setting-note">No Sonarr requests yet.</div>';
             } catch (error) { if (status.isConnected) status.textContent = error.message; }
         }
 
@@ -5674,8 +5664,8 @@
             const banner = document.getElementById('sonarr-disabled-banner');
             const numbering = document.getElementById('setting-sonarr-numbering');
             const warn = document.getElementById('sonarr-numbering-warn');
-            if (banner) banner.style.display = enabled ? 'none' : 'block';
-            if (warn) warn.style.display = enabled ? 'none' : 'inline';
+            if (banner) banner.hidden = enabled;
+            if (warn) warn.hidden = enabled;
             // Disable (grey out) but DON'T uncheck — the checkbox keeps showing the user's saved
             // preference; the greyed state + red warning + banner communicate that it's inactive
             // until Sonarr is connected. The backend already ignores the flag with no Sonarr match.
@@ -5693,12 +5683,17 @@
                 useSsl: document.getElementById('setting-sonarr-ssl')?.checked || false,
                 urlBase: document.getElementById('setting-sonarr-urlbase')?.value ?? ''
             };
+            const showResult = (ok, text) => {
+                if (!msg) return;
+                msg.className = `info-line ${ok ? 'text-success' : 'text-error'}`;
+                msg.innerHTML = `${icon(ok ? 'check' : 'error')} <span>${escapeHtml(text)}</span>`;
+            };
             // Only send the key if the user typed a real one; otherwise the server reuses the stored key.
             if (apiKeyVal && apiKeyVal !== '[configured]') payload.apiKey = apiKeyVal;
 
             if (btn) { btn.disabled = true; btn.textContent = 'Testing...'; }
             if (resultRow) resultRow.style.display = '';
-            if (msg) { msg.textContent = 'Testing connection...'; msg.style.color = 'var(--text-secondary)'; }
+            if (msg) { msg.textContent = 'Testing connection...'; msg.className = 'info-line'; }
             try {
                 const res = await fetch('/api/v1/config/sonarr/test', {
                     method: 'POST',
@@ -5708,16 +5703,13 @@
                 const data = await res.json().catch(() => ({}));
                 const ok = !!data.success;
                 const text = data.message || (ok ? 'Connected.' : 'Connection failed.');
-                if (msg) {
-                    msg.textContent = (ok ? '✓ ' : '✗ ') + text;
-                    msg.style.color = ok ? 'var(--accent-green)' : 'var(--accent-red, #e5534b)';
-                }
+                showResult(ok, text);
                 showToast(text, ok ? 'success' : 'error');
             } catch (e) {
-                if (msg) { msg.textContent = '✗ Test request failed: ' + e.message; msg.style.color = 'var(--accent-red, #e5534b)'; }
+                showResult(false, 'Test request failed: ' + e.message);
                 showToast('Sonarr test failed', 'error');
             } finally {
-                if (btn) { btn.disabled = false; btn.textContent = 'Test Connection'; }
+                if (btn) { btn.disabled = false; btn.textContent = 'Test connection'; }
             }
         }
 
@@ -5732,8 +5724,8 @@
             const quality = [{value:'',label:'Inherit default'}, ...['best','1080','720','480','360','240','worst'].map(value => ({value,label:value === 'best' ? 'Best available' : value}))];
             return `
                 <div class="form-group"><label class="form-label" for="${prefix}quality-video">Video Quality</label><select class="form-select" id="${prefix}quality-video">${selected(quality, [values.videoQuality || ''])}</select></div>
-                <div class="form-group"><label class="form-label" for="${prefix}dub-langs">Dub Languages</label><select class="form-select mh-120" id="${prefix}dub-langs" multiple>${selected(LANG_OPTIONS, values.dubLanguages)}</select></div>
-                <div class="form-group"><label class="form-label" for="${prefix}soft-subs">Subtitle Languages</label><select class="form-select mh-120" id="${prefix}soft-subs" multiple>${selected(LANG_OPTIONS, values.softSubs)}</select></div>
+                <div class="form-group"><label class="form-label" for="${prefix}dub-langs">Dub Languages</label><select class="form-select" id="${prefix}dub-langs" multiple>${selected(LANG_OPTIONS, values.dubLanguages)}</select></div>
+                <div class="form-group"><label class="form-label" for="${prefix}soft-subs">Subtitle Languages</label><select class="form-select" id="${prefix}soft-subs" multiple>${selected(LANG_OPTIONS, values.softSubs)}</select></div>
                 <div class="hint">Empty language lists inherit defaults. Hold Ctrl or Command to select multiple languages.</div>`;
         }
 
@@ -5914,7 +5906,8 @@
             if (!container) return;
             const toast = document.createElement('div');
             toast.className = `toast ${type}`;
-            toast.innerHTML = `<span>${type === 'success' ? '&#10004;' : type === 'error' ? '&#10060;' : '&#9888;'}</span><span>${escapeHtml(message)}</span>`;
+            const icons = { success: 'check', error: 'error', warning: 'alert' };
+            toast.innerHTML = `${icon(icons[type] || 'info')}<span>${escapeHtml(message)}</span>`;
             container.appendChild(toast);
             setTimeout(() => { toast.style.opacity = '0'; toast.style.transform = 'translateX(100%)'; setTimeout(() => toast.remove(), 300); }, TOAST_DISPLAY_DURATION_MS);
         }
@@ -5922,16 +5915,17 @@
         function getHistoryStatusBadge(series) {
             const downloaded = seriesHaveCount(series);
             const total = seriesTotalCount(series);
-            if (total === 0) return '<span class="badge badge-queued">Empty</span>';
+            if (total === 0) return '<span class="badge">Empty</span>';
             if (downloaded >= total) return '<span class="badge badge-done">Complete</span>';
             if (downloaded > 0) return '<span class="badge badge-downloading">Partial</span>';
-            return '<span class="badge badge-queued">None</span>';
+            return '<span class="badge">None</span>';
         }
 
         function formatDownloadSpeed(bytesPerSec) {
             if (!bytesPerSec || bytesPerSec === 0) return '';
-            // Use MB/s format (matching qma default DownloadSpeedInBits=false)
-            return (bytesPerSec / 1000000.0).toFixed(2) + ' MB/s';
+            return config?.download?.downloadSpeedInBits
+                ? (bytesPerSec * 8 / 1000000).toFixed(1) + ' Mbps'
+                : (bytesPerSec / 1000000).toFixed(2) + ' MB/s';
         }
 
         function formatETA(seconds) {
@@ -5939,8 +5933,8 @@
             const h = Math.floor(seconds / 3600);
             const m = Math.floor((seconds % 3600) / 60);
             const s = Math.floor(seconds % 60);
-            if (h > 0) return `ETA: ${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
-            return `ETA: ${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+            if (h > 0) return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')} left`;
+            return `${m}:${s.toString().padStart(2, '0')} left`;
         }
 
         function getDoingText(progress) {
@@ -6102,8 +6096,7 @@
             const el = document.getElementById('connection-status');
             if (el) {
                 // connection-status is now the status dot inside the version pill.
-                el.style.background = isConnected ? 'var(--accent-green)' : 'var(--accent-red)';
-                el.style.boxShadow = isConnected ? '0 0 6px var(--accent-green)' : '0 0 6px var(--accent-red)';
+                el.className = `status-dot ${isConnected ? 'ok' : 'error'}`;
                 const pill = el.closest('.version-pill');
                 if (pill) pill.title = isConnected ? 'Connected' : 'Disconnected';
             }
@@ -6135,12 +6128,7 @@
                         || 'Account';
                     chip.classList.remove('hidden');
                     if (nameEl) nameEl.textContent = displayName;
-                    const url = resolveAvatarUrl(s.avatar);
-                    if (avatarEl) {
-                        avatarEl.innerHTML = url && isSafeUrl(url)
-                            ? `<img loading="lazy" decoding="async" ${imageSourceAttributes(url)} alt="" onerror="this.outerHTML='<span>&#128100;</span>'">`
-                            : '<span>&#128100;</span>';
-                    }
+                    if (avatarEl) avatarEl.innerHTML = artwork(resolveAvatarUrl(s.avatar), 'user');
                 } else {
                     chip.classList.add('hidden');
                 }

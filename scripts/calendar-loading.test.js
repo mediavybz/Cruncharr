@@ -6,7 +6,7 @@ const source = fs.readFileSync(require.resolve('../src/Cruncharr.API/wwwroot/js/
 
 function app() {
     const label = { dataset: { seriesId: 'SERIES1' }, textContent: 'Season 1' };
-    const grid = { innerHTML: '', querySelectorAll: () => [label] };
+    const grid = { innerHTML: '', querySelector: () => null, querySelectorAll: () => [label] };
     const pending = [];
     const context = vm.createContext({
         URL, Headers, AbortController, AbortSignal, console,

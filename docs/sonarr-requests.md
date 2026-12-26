@@ -9,7 +9,7 @@ Viewing a show does not add it. The download/request button submits the selected
 
 ## Settings
 
-Open **Settings → Sonarr**. Enable the connection and use **Test Connection** first.
+Open **Settings → Sonarr**. Enable the connection and use **Test connection** first.
 
 **Register Cruncharr downloads in Sonarr** enables registration and completed-file imports for Premium requests. **Use Sonarr without Premium** enables guest/free-account requests. Both default to on when Sonarr is enabled.
 

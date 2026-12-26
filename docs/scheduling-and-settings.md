@@ -57,7 +57,7 @@ subscription does not enable the bulk operation.
 
 ## Transcoding
 
-Use **Settings → Muxing → Manage Presets** to inspect built-ins or create a custom
+Use **Settings → Muxing → Manage presets** to inspect built-ins or create a custom
 copy. Blank resolution and frame rate preserve the source. The preview comes from
 the same command builder used for encoding, including codec-specific quality
 arguments. Quality -1 leaves the encoder default; AV1 supports values through 63.

@@ -110,3 +110,19 @@ test('History queue defaults use season overrides before series overrides', () =
     ui.run('historyData[0].seasons[0].settingsOverride.dubLanguages=[]');
     assert.equal(ui.run('historyQueueOverrides("EP").selectedDubs[0]'), 'en-US');
 });
+
+test('polling keeps the order the user picked', async () => {
+    const ui = app();
+    const serverOrder = [{ seriesId: 'B', seriesTitle: 'Beta' }, { seriesId: 'A', seriesTitle: 'Alpha' }];
+    const first = ui.run('fetchHistoryData()');
+    ui.reply(0, serverOrder);
+    await first;
+    ui.run(`showToast = () => {}; sortHistoryBy('title')`);
+    const rendersAfterSort = ui.run('renders');
+
+    const poll = ui.run('fetchHistoryData()');
+    ui.reply(1, serverOrder);
+    await poll;
+    assert.equal(ui.run(`historyData.map(series => series.seriesId).join()`), 'A,B');
+    assert.equal(ui.run('renders'), rendersAfterSort);
+});

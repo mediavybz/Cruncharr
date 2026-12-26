@@ -1,0 +1,126 @@
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use cruncharr::api::{self, AppState, Guards, LegacyApp};
+use cruncharr::config::{self, ConfigStore};
+use cruncharr::encoding::Presets;
+use cruncharr::images::ImageCache;
+use cruncharr::language_prefs::LanguagePrefs;
+use cruncharr::logs::LogStore;
+use cruncharr::webhook::WebhookSender;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
+use tracing_subscriber::EnvFilter;
+
+#[tokio::main]
+async fn main() {
+    let logs = LogStore::default();
+    tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
+        .with(tracing_subscriber::fmt::layer())
+        .with(logs.clone())
+        .init();
+    if let Err(error) = run(logs).await {
+        tracing::error!("Cruncharr cannot start: {error}");
+        std::process::exit(1);
+    }
+}
+
+async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Arc::new(ConfigStore::open(config::default_path()));
+    if let Some(error) = config.load_error() {
+        tracing::error!("{error}");
+    }
+    let folder = config.dir().to_owned();
+    std::fs::create_dir_all(&folder)?;
+    follow_log_setting(config.clone(), logs.clone());
+
+    let state = AppState {
+        logs,
+        languages: Arc::new(LanguagePrefs::open(folder.join("language_prefs.json"))),
+        presets: Arc::new(Presets::open(folder.join("encoding-presets"))),
+        images: Arc::new(ImageCache::new(folder.join("imgcache"))?),
+        webhooks: WebhookSender::new()?,
+        config,
+    };
+    let guards = Guards::from_env();
+    if !guards.has_api_key() {
+        tracing::warn!(
+            "CRUNCHARR_API_KEY is not set: anyone who can reach this port can read and change \
+             settings. Set it (and AllowedHosts) if the app is reachable beyond a trusted network."
+        );
+    }
+
+    let app = api::router(state, guards, LegacyApp::from_env());
+    let listener = tokio::net::TcpListener::bind(listen_address()?).await?;
+    tracing::info!(
+        "Cruncharr {} listening on {}",
+        env!("CRUNCHARR_VERSION"),
+        listener.local_addr()?
+    );
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(stop_requested())
+    .await?;
+    Ok(())
+}
+
+/// Copies the log to a file for as long as that setting is on.
+fn follow_log_setting(config: Arc<ConfigStore>, logs: LogStore) {
+    let mut changes = config.subscribe();
+    logs.write_to_file(config.get().log_mode, config.dir());
+    tokio::spawn(async move {
+        while changes.changed().await.is_ok() {
+            logs.write_to_file(config.get().log_mode, config.dir());
+        }
+    });
+}
+
+/// `WEB_HOST` and `WEB_PORT`, or the port in the address that earlier containers were given.
+fn listen_address() -> Result<String, String> {
+    let given = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+    };
+    let host = given("WEB_HOST").unwrap_or_else(|| {
+        if cfg!(windows) {
+            "127.0.0.1"
+        } else {
+            "0.0.0.0"
+        }
+        .into()
+    });
+    let earlier = given("ASPNETCORE_URLS")
+        .and_then(|address| Some(address.trim_end_matches('/').rsplit_once(':')?.1.to_owned()));
+    let port = given("WEB_PORT")
+        .or(earlier)
+        .unwrap_or_else(|| "8585".into());
+    let port: u16 = port
+        .trim()
+        .parse()
+        .map_err(|_| format!("{port} is not a valid port number"))?;
+    Ok(format!("{host}:{port}"))
+}
+
+async fn stop_requested() {
+    let interrupted = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminated) => tokio::select! {
+                _ = interrupted => {}
+                _ = terminated.recv() => {}
+            },
+            Err(_) => interrupted.await,
+        }
+    }
+    #[cfg(not(unix))]
+    interrupted.await;
+    tracing::info!("Stopping");
+}

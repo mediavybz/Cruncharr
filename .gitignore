@@ -1,3 +1,6 @@
+# Rust build output
+/target/
+
 # Build and test outputs
 **/bin/
 **/obj/

@@ -12,7 +12,7 @@ mod search;
 mod seasonal;
 mod session;
 
-pub use answers::Release;
+pub use answers::{Release, SeasonDetail};
 pub use catalog::{Catalog, TextLanguage};
 pub use clients::DeviceClient;
 pub use listing::{select, Episodes, Listing, Selection};

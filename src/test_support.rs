@@ -1,6 +1,9 @@
 //! A stand-in for the websites the app talks to. The app reaches it as a proxy, so requests
 //! arrive here with the address they were meant for.
 
+pub mod crunchyroll;
+pub mod sonarr;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -10,9 +13,14 @@ use axum::response::{IntoResponse, Response};
 
 use crate::config::ConfigStore;
 use crate::crunchyroll::{Catalog, Session};
+use crate::history::History;
 use crate::http::Http;
 use crate::notifications::Notifier;
+use crate::sonarr::{Identities, Sonarr};
 use crate::webhook::WebhookSender;
+
+use crunchyroll::FakeCrunchyroll;
+use sonarr::FakeSonarr;
 
 #[derive(Debug, Clone)]
 pub struct Seen {
@@ -76,6 +84,15 @@ pub struct StandIn {
 }
 
 impl StandIn {
+    /// Crunchyroll and Sonarr with the content of a test.
+    pub fn with(crunchyroll: &FakeCrunchyroll, sonarr: &FakeSonarr) -> Self {
+        let (crunchyroll, sonarr) = (crunchyroll.clone(), sonarr.clone());
+        Self::new(move |request| match request.path.starts_with("/api/v3/") {
+            true => sonarr.answer(request),
+            false => crunchyroll.answer(request),
+        })
+    }
+
     /// Starts answering. The settings of the stand-in send all traffic to it.
     pub fn new(answer: impl Fn(&Seen) -> Answer + Send + Sync + 'static) -> Self {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -117,6 +134,31 @@ impl StandIn {
 
     pub fn catalog(&self) -> Arc<Catalog> {
         Arc::new(Catalog::new(self.http(), Arc::new(self.session())))
+    }
+
+    /// A Sonarr that answers here too. Its requests arrive without a host.
+    pub fn sonarr(&self) -> Arc<Sonarr> {
+        self.config
+            .update(|config| {
+                config.sonarr.enabled = true;
+                config.sonarr.host = Some("127.0.0.1".into());
+                config.sonarr.port = config.proxy.port;
+                config.sonarr.api_key = Some("key".into());
+                Ok(())
+            })
+            .unwrap();
+        Arc::new(Sonarr::new(self.config.clone()).unwrap())
+    }
+
+    pub fn history(&self) -> Arc<History> {
+        let sonarr = Arc::new(Sonarr::new(self.config.clone()).unwrap());
+        self.history_with(sonarr, self.catalog())
+    }
+
+    pub fn history_with(&self, sonarr: Arc<Sonarr>, catalog: Arc<Catalog>) -> Arc<History> {
+        let identities = Arc::new(Identities::new(sonarr.clone(), catalog.clone()));
+        let config = self.config.clone();
+        Arc::new(History::new(config, sonarr, identities, catalog))
     }
 
     pub fn seen(&self) -> Vec<Seen> {

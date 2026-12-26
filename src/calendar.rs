@@ -1,17 +1,23 @@
 //! What came out on each day of a week, and what is about to.
 
-use std::collections::HashMap;
+mod marks;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime, TimeZone, Utc};
+use rapidfuzz::distance::levenshtein;
 use regex::Regex;
 use serde::Serialize;
 
 use crate::anilist;
 use crate::config::ConfigStore;
 use crate::crunchyroll::{Catalog, Release};
+use crate::history::History;
 use crate::http::{Failure, Http};
+use marks::{Downloaded, Ids};
+pub use marks::{Mark, Marks};
 
 const DAYS: u64 = 7;
 const MOST_RELEASES: usize = 2000;
@@ -24,6 +30,7 @@ const KEPT: Duration = Duration::from_secs(24 * 60 * 60);
 const UPCOMING_LASTS: Duration = Duration::from_secs(30 * 60);
 const UPCOMING_RETRY: Duration = Duration::from_secs(2 * 60);
 const ANILIST_BUDGET: Duration = Duration::from_secs(5);
+const HISTORY_LASTS: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -45,6 +52,8 @@ pub struct Entry {
     pub is_upcoming: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio_locale: Option<String>,
+    #[serde(skip)]
+    ids: Ids,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,9 +66,12 @@ pub struct Calendar {
     config: Arc<ConfigStore>,
     http: Arc<Http>,
     catalog: Arc<Catalog>,
+    history: Arc<History>,
     weeks: Mutex<HashMap<Key, Week>>,
     loading: tokio::sync::Mutex<()>,
     upcoming: tokio::sync::Mutex<Upcoming>,
+    /// When the History of a show was last refreshed from here.
+    refreshed: Mutex<HashMap<String, Instant>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -81,15 +93,64 @@ struct Upcoming {
 }
 
 impl Calendar {
-    pub fn new(config: Arc<ConfigStore>, http: Arc<Http>, catalog: Arc<Catalog>) -> Self {
+    pub fn new(
+        config: Arc<ConfigStore>,
+        http: Arc<Http>,
+        catalog: Arc<Catalog>,
+        history: Arc<History>,
+    ) -> Self {
         Self {
             config,
             http,
             catalog,
+            history,
             weeks: Mutex::default(),
             loading: tokio::sync::Mutex::default(),
             upcoming: tokio::sync::Mutex::default(),
+            refreshed: Mutex::default(),
         }
+    }
+
+    /// Which of the episodes the user has at this moment.
+    pub fn marks(&self) -> Marks {
+        let shows = self.history.shows().unwrap_or_else(|error| {
+            tracing::warn!("The calendar is shown without History: {error}");
+            Vec::new()
+        });
+        Marks::new(self.config.get(), shows)
+    }
+
+    /// Brings shows up to date whose released episodes seem to be missing.
+    ///
+    /// Only subscribed shows are refreshed otherwise, so an episode could be in Sonarr for days
+    /// without History knowing. The next calendar has the result.
+    pub fn refresh_history(&self, days: &[Day], marks: &Marks) {
+        let config = self.config.get();
+        if !config.sonarr.enabled || !config.history.count_sonarr {
+            return;
+        }
+        let entries = days.iter().flat_map(|day| &day.entries);
+        let missing = entries
+            .filter(|entry| entry.has_aired && !entry.is_upcoming)
+            .filter(|entry| marks.state(entry) == Downloaded::No);
+        let mut shows: HashSet<_> = missing
+            .filter_map(|entry| entry.series_id.clone())
+            .collect();
+        let mut refreshed = self.refreshed.lock().unwrap();
+        refreshed.retain(|_, at| at.elapsed() < HISTORY_LASTS);
+        shows.retain(|id| !refreshed.contains_key(id));
+        refreshed.extend(shows.iter().map(|id| (id.clone(), Instant::now())));
+        if shows.is_empty() {
+            return;
+        }
+        let history = self.history.clone();
+        tokio::spawn(async move {
+            for id in shows {
+                if let Err(error) = history.refresh(&id, None).await {
+                    tracing::warn!("History of {id} could not be refreshed: {error}");
+                }
+            }
+        });
     }
 
     /// The seven days that end with `last_day`.
@@ -247,6 +308,7 @@ fn day(date: NaiveDate, released: &[Entry], announced: &[Entry]) -> Day {
 
 fn from_release(release: Release) -> Option<Entry> {
     let available = release.available_from()?.with_timezone(&Local);
+    let ids = Ids::of(&release);
     let details = release.details;
     let episode_number = if !details.episode.trim().is_empty() {
         details.episode
@@ -271,6 +333,7 @@ fn from_release(release: Release) -> Option<Entry> {
         has_aired: available < Local::now(),
         is_upcoming: false,
         audio_locale: Some(details.audio_locale),
+        ids,
     })
 }
 
@@ -291,6 +354,7 @@ fn from_schedule(scheduled: &anilist::Scheduled) -> Option<Entry> {
         has_aired: false,
         is_upcoming: true,
         audio_locale: None,
+        ids: Ids::default(),
     })
 }
 
@@ -324,7 +388,9 @@ fn is_same_show(a: &Entry, b: &Entry) -> bool {
     if a.is_empty() || b.is_empty() {
         return false;
     }
-    a.contains(&b) || b.contains(&a) || strsim::normalized_levenshtein(&a, &b) >= 0.8
+    a.contains(&b)
+        || b.contains(&a)
+        || levenshtein::normalized_similarity(a.chars(), b.chars()) >= 0.8
 }
 
 /// Whether an entry is shown for the language and the setting to hide dubs.

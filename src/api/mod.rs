@@ -6,11 +6,13 @@ mod calendar;
 mod diagnostics;
 mod encoding;
 mod guards;
+mod history;
 mod languages;
 mod legacy;
 mod media;
 mod series;
 mod settings;
+mod sonarr;
 
 use std::sync::Arc;
 
@@ -28,9 +30,12 @@ use crate::calendar::Calendar;
 use crate::config::{ConfigStore, UpdateError};
 use crate::crunchyroll::{Catalog, Session};
 use crate::encoding::Presets;
+use crate::history::History;
 use crate::images::ImageCache;
 use crate::language_prefs::LanguagePrefs;
 use crate::logs::LogStore;
+use crate::requests::Requests;
+use crate::sonarr::{Library, Sonarr};
 use crate::webhook::WebhookSender;
 pub use guards::Guards;
 pub use legacy::LegacyApp;
@@ -46,6 +51,10 @@ pub struct AppState {
     pub session: Arc<Session>,
     pub catalog: Arc<Catalog>,
     pub calendar: Arc<Calendar>,
+    pub history: Arc<History>,
+    pub sonarr: Arc<Sonarr>,
+    pub library: Arc<Library>,
+    pub requests: Arc<Requests>,
 }
 
 /// Choosing episodes of a long show sends back its whole list.
@@ -67,6 +76,8 @@ pub fn router(state: AppState, guards: Guards, legacy: Option<LegacyApp>) -> Rou
         .merge(auth::routes())
         .merge(series::routes())
         .merge(calendar::routes())
+        .merge(history::routes())
+        .merge(sonarr::routes())
         .merge(settings::routes())
         .merge(languages::routes())
         .merge(encoding::write_routes())

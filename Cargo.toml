@@ -12,20 +12,22 @@ base64 = "0.22"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
+flate2 = "1"
 futures-util = "0.3"
 indexmap = { version = "2", features = ["serde"] }
+rapidfuzz = "0.5"
 regex = "1.11"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "gzip", "brotli", "stream", "socks", "cookies"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 sha2 = "0.10"
-strsim = "0.11"
 tokio = { version = "1.43", features = ["full"] }
 tokio-stream = { version = "0.1", features = ["sync"] }
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["compression-br", "compression-gzip", "cors"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 yaml-rust2 = "0.10"
@@ -41,6 +43,14 @@ opt-level = 3
 lto = "thin"
 strip = true
 codegen-units = 1
+
+# Fast enough to compare with the C# app, and quick to build again.
+[profile.compare]
+inherits = "release"
+opt-level = 2
+lto = "off"
+codegen-units = 256
+incremental = true
 
 [profile.web]
 inherits = "release"

@@ -6,12 +6,12 @@ use axum::extract::{Query, State};
 use axum::routing::get;
 use axum::{Json, Router};
 use chrono::{Local, NaiveDate, NaiveTime};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::series::within;
 use super::{ApiError, AppState};
-use crate::calendar::{is_shown, Entry};
+use crate::calendar::{is_shown, Entry, Mark};
 
 const BUDGET: Duration = Duration::from_secs(30);
 
@@ -32,6 +32,14 @@ struct WeekQuery {
     dub_filter: Option<String>,
 }
 
+#[derive(Serialize)]
+struct Marked<'a> {
+    #[serde(flatten)]
+    entry: &'a Entry,
+    #[serde(flatten)]
+    mark: Mark,
+}
+
 async fn week(
     State(state): State<AppState>,
     Query(query): Query<WeekQuery>,
@@ -45,6 +53,8 @@ async fn week(
     let days = state.calendar.week(last_day, language, query.force_update);
     let days = within(BUDGET, days).await?;
 
+    let marks = state.calendar.marks();
+    state.calendar.refresh_history(&days, &marks);
     let settings = state.config.get().calendar.clone();
     let dub_filter = query.dub_filter.unwrap_or(settings.dub_filter);
     let shown = |entry: &&Entry| is_shown(entry, &dub_filter, settings.hide_dubs);
@@ -55,7 +65,12 @@ async fn week(
             json!({
                 "date": midnight(day.date),
                 "dayName": day.date.format("%A").to_string(),
-                "episodes": day.entries.iter().filter(shown).collect::<Vec<_>>(),
+                "episodes": day
+                    .entries
+                    .iter()
+                    .filter(shown)
+                    .map(|entry| Marked { entry, mark: marks.of(entry) })
+                    .collect::<Vec<_>>(),
             })
         })
         .collect();

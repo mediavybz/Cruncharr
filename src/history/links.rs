@@ -1,0 +1,225 @@
+//! Connects the shows in History with their series in Sonarr.
+
+use std::collections::{HashMap, HashSet};
+
+use chrono::Utc;
+
+use super::matching::{is_film, match_episodes};
+use super::{History, Series};
+use crate::sonarr::titles::TitleIndex;
+use crate::sonarr::{self, Age};
+
+/// How many shows were found in Sonarr.
+#[derive(Debug, Default, PartialEq)]
+pub struct SeriesMatches {
+    pub shows: usize,
+    pub matched: usize,
+    pub in_sonarr: usize,
+}
+
+/// What Sonarr has at this moment.
+#[derive(Default)]
+pub struct CurrentFiles {
+    /// Episodes on Crunchyroll whose file is in Sonarr.
+    pub episodes: HashSet<String>,
+    /// Series that could not be read, with the reason.
+    pub unavailable: HashMap<i32, String>,
+}
+
+impl History {
+    /// Looks for the shows that are not linked yet. `renew` also updates the ids of the others.
+    pub async fn link_shows(&self, renew: bool) -> Result<SeriesMatches, String> {
+        if !self.sonarr.is_enabled() {
+            return Ok(SeriesMatches::default());
+        }
+        let library = match self.sonarr.series().await {
+            Ok(library) => library,
+            Err(failure) => {
+                tracing::warn!("Shows could not be matched with Sonarr: {failure}");
+                return Ok(SeriesMatches::default());
+            }
+        };
+        let index = TitleIndex::new(&library);
+        let mut found = HashMap::new();
+        let mut unverified = 0;
+        for show in self.shows()? {
+            let is_wanted = show.sonarr_id.is_none() && !show.is_artist();
+            if !is_wanted {
+                continue;
+            }
+            let mut series = index.find(&show.title).cloned();
+            if series.is_none() && !index.candidates(&show.title).is_empty() {
+                // One show that cannot be checked must not keep the others from being linked.
+                match self.identities.resolve(&show.id, &show.title).await {
+                    Ok(resolved) => series = resolved,
+                    Err(failure) => {
+                        unverified += 1;
+                        tracing::warn!("{} could not be matched yet: {failure}", show.title);
+                    }
+                }
+            }
+            if let Some(series) = series {
+                found.insert((show.id, show.title), series);
+            }
+        }
+        if unverified > 0 {
+            tracing::info!("{unverified} shows will be matched with Sonarr later");
+        }
+
+        self.shows.change(|shows| {
+            let mut result = SeriesMatches {
+                in_sonarr: library.len(),
+                ..SeriesMatches::default()
+            };
+            for show in shows.iter_mut().filter(|show| !show.is_artist()) {
+                let series = match show.sonarr_id {
+                    None => found.get(&(show.id.clone(), show.title.clone())),
+                    Some(id) if renew => library.iter().find(|series| series.id == id),
+                    Some(_) => None,
+                };
+                if let Some(series) = series {
+                    show.link(series);
+                }
+                result.shows += 1;
+                result.matched += usize::from(show.sonarr_id.is_some());
+            }
+            result
+        })
+    }
+
+    /// Links the episodes of a show to those of its series in Sonarr.
+    pub async fn link_episodes(&self, series_id: &str, anew: bool) -> Result<(), String> {
+        if !self.sonarr.is_enabled() {
+            return Ok(());
+        }
+        let Some(show) = self.show(series_id)? else {
+            return Ok(());
+        };
+        let Some(sonarr_id) = show.sonarr_id else {
+            return Ok(());
+        };
+        let age = if anew { Age::Now } else { Age::Status };
+        let episodes = self.sonarr.episodes(sonarr_id, age).await;
+        let episodes = episodes.map_err(|failure| {
+            tracing::warn!("{} could not be matched with Sonarr: {failure}", show.title);
+            "Could not load Sonarr episodes. Existing matches were preserved."
+        })?;
+        if episodes.is_empty() {
+            return Err("Sonarr returned no episodes. Existing matches were preserved.".into());
+        }
+        // Only a film is looked for by its name without that of the show.
+        let mut sonarr_title = String::new();
+        if is_film(&show) {
+            let library = self.sonarr.series().await.map_err(|e| e.to_string())?;
+            let series = library.iter().find(|series| series.id == sonarr_id);
+            sonarr_title = series.map_or_else(String::new, |series| series.title.clone());
+        }
+        self.shows.change(|shows| {
+            let Some(show) = shows.iter_mut().find(|show| show.id == series_id) else {
+                return Ok(());
+            };
+            if show.sonarr_id != Some(sonarr_id) {
+                return Err(
+                    "The Sonarr series match changed. Please retry episode matching.".into(),
+                );
+            }
+            show.next_air_date = next_air_date(&episodes);
+            match_episodes(show, &episodes, &sonarr_title, anew);
+            Ok(())
+        })?
+    }
+
+    /// Links a show to the series the user chose.
+    pub fn set_sonarr_series(
+        &self,
+        series_id: &str,
+        series: &sonarr::Series,
+    ) -> Result<(), String> {
+        self.shows.change_saved(|shows| {
+            if let Some(show) = shows.iter_mut().find(|show| show.id == series_id) {
+                if show.sonarr_id != Some(series.id) {
+                    show.episodes_mut().for_each(|episode| episode.unlink());
+                }
+                show.link(series);
+            }
+            Ok(())
+        })
+    }
+
+    /// Asks Sonarr which episodes it has. The answer also brings the next air date and what is
+    /// monitored up to date in `shows`, which is a copy.
+    pub async fn current_files(&self, shows: &mut [Series], age: Age) -> CurrentFiles {
+        let mut files = CurrentFiles::default();
+        if !self.sonarr.is_enabled() {
+            return files;
+        }
+        for show in shows {
+            let Some(sonarr_id) = show.sonarr_id else {
+                continue;
+            };
+            let episodes = match self.sonarr.episodes(sonarr_id, age).await {
+                Ok(episodes) => episodes,
+                Err(failure) => {
+                    if files.unavailable.is_empty() {
+                        tracing::warn!("Sonarr's files could not be read: {failure}");
+                    }
+                    show.next_air_date.clear();
+                    files.unavailable.insert(sonarr_id, failure.to_string());
+                    continue;
+                }
+            };
+            show.next_air_date = next_air_date(&episodes);
+            let by_id: HashMap<_, _> = episodes.iter().map(|e| (Some(e.id), e)).collect();
+            for episode in show.episodes_mut() {
+                let Some(current) = by_id.get(&episode.sonarr_id) else {
+                    continue;
+                };
+                episode.sonarr_is_monitored = current.monitored;
+                if current.has_file && !episode.id.trim().is_empty() {
+                    files.episodes.insert(episode.id.clone());
+                }
+            }
+        }
+        files
+    }
+
+    /// Notes which episodes Sonarr has and monitors.
+    pub async fn refresh_file_status(&self) -> Result<(), String> {
+        let mut current = self.shows()?;
+        let files = self.current_files(&mut current, Age::Now).await;
+        let monitored: HashMap<_, _> = current
+            .iter()
+            .filter(|show| {
+                !show
+                    .sonarr_id
+                    .is_some_and(|id| files.unavailable.contains_key(&id))
+            })
+            .flat_map(Series::episodes)
+            .filter_map(|episode| Some((episode.sonarr_id?, episode.sonarr_is_monitored)))
+            .collect();
+        self.shows.change_saved(|shows| {
+            for episode in shows.iter_mut().flat_map(Series::episodes_mut) {
+                let id = episode.sonarr_id;
+                if let Some(is_monitored) = id.and_then(|id| monitored.get(&id)) {
+                    episode.sonarr_has_file = files.episodes.contains(&episode.id);
+                    episode.sonarr_is_monitored = *is_monitored;
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+fn next_air_date(episodes: &[sonarr::Episode]) -> String {
+    let today = Utc::now().date_naive();
+    let dates = episodes.iter().filter_map(|episode| episode.air_date_utc);
+    let next = dates
+        .map(|date| date.date_naive())
+        .filter(|date| *date >= today)
+        .min();
+    match next {
+        Some(date) if date == today => "Today".into(),
+        Some(date) => date.format("%d.%m.%Y").to_string(),
+        None => String::new(),
+    }
+}

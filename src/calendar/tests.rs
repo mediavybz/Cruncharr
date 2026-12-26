@@ -1,4 +1,6 @@
 use super::*;
+use crate::config::Config;
+use crate::history;
 use crate::test_support::{Answer, Seen, StandIn};
 
 fn entry(series_id: &str, title: &str) -> Entry {
@@ -15,6 +17,7 @@ fn entry(series_id: &str, title: &str) -> Entry {
         has_aired: true,
         is_upcoming: false,
         audio_locale: Some("ja-JP".into()),
+        ids: Ids::default(),
     }
 }
 
@@ -23,7 +26,12 @@ fn date(text: &str) -> NaiveDate {
 }
 
 fn calendar(service: &StandIn) -> Calendar {
-    Calendar::new(service.config.clone(), service.http(), service.catalog())
+    Calendar::new(
+        service.config.clone(),
+        service.http(),
+        service.catalog(),
+        service.history(),
+    )
 }
 
 /// Crunchyroll with one episode at noon on 21 October, and a schedule for another show.
@@ -212,4 +220,112 @@ async fn a_failed_load_is_repeated_and_never_replaces_a_good_week() {
     assert_eq!(titles(&load(false).await.unwrap()), ["Example Season 1"]);
     failing.store(true, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(titles(&load(true).await.unwrap()), ["Example Season 1"]);
+}
+
+fn in_history(episode: history::Episode) -> history::Series {
+    history::Series {
+        id: "SHOW".into(),
+        seasons: vec![history::Season {
+            id: "SEASON".into(),
+            episodes: vec![episode],
+            ..history::Season::default()
+        }],
+        ..history::Series::default()
+    }
+}
+
+fn released(series: &str, season: &str, episode: &str) -> Entry {
+    Entry {
+        ids: Ids {
+            seasons: vec![season.into()],
+            episodes: vec![episode.into()],
+        },
+        ..entry(series, "Example")
+    }
+}
+
+#[test]
+fn a_file_in_sonarr_counts_if_the_user_wants_it_to() {
+    let state = |count_sonarr, sonarr_has_file, was_downloaded| {
+        let mut config = Config::default();
+        config.history.count_sonarr = count_sonarr;
+        config.history.check_partial_downloads = false;
+        let show = in_history(history::Episode {
+            id: "EPISODE".into(),
+            sonarr_has_file,
+            was_downloaded,
+            ..history::Episode::default()
+        });
+        Marks::new(Arc::new(config), vec![show]).state(&released("show", "season", "episode"))
+    };
+    assert_eq!(state(true, true, false), Downloaded::Yes);
+    assert_eq!(state(false, true, false), Downloaded::No);
+    assert_eq!(state(true, false, false), Downloaded::No);
+    assert_eq!(state(true, false, true), Downloaded::Yes);
+}
+
+#[test]
+fn a_download_without_a_wanted_language_counts_in_part() {
+    let mut config = Config::default();
+    config.history.check_partial_downloads = true;
+    config.download.dub_languages = vec!["ja-JP".into(), "en-US".into()];
+    config.download.soft_subs = Vec::new();
+    let mut show = in_history(history::Episode {
+        id: "EPISODE".into(),
+        was_downloaded: true,
+        downloaded_dubs: vec!["ja-JP".into()],
+        ..history::Episode::default()
+    });
+    let config = Arc::new(config);
+    let entry = released("SHOW", "another season", "episode");
+    let marks = Marks::new(config.clone(), vec![show.clone()]);
+    assert_eq!(marks.state(&entry), Downloaded::Partly);
+    show.dubs_override = vec!["ja-JP".into()];
+    let marks = Marks::new(config, vec![show]);
+    assert_eq!(marks.state(&entry), Downloaded::Yes);
+    let unknown = released("OTHER", "season", "episode");
+    assert_eq!(marks.state(&unknown), Downloaded::Unknown);
+}
+
+#[tokio::test]
+async fn a_new_episode_brings_its_show_up_to_date_at_most_once_an_hour() {
+    let service = StandIn::new(websites);
+    service.sonarr();
+    let calendar = calendar(&service);
+    let change = |config: &mut Config| {
+        config.history.count_sonarr = true;
+        Ok(())
+    };
+    service.config.update(change).unwrap();
+    let days = [Day {
+        date: date("2026-10-21"),
+        entries: vec![released("SHOW", "season", "new")],
+    }];
+    let refreshes = || {
+        let paths = service.paths();
+        paths
+            .iter()
+            .filter(|path| path.ends_with("/series/SHOW/seasons"))
+            .count()
+    };
+    let show = in_history(history::Episode::default());
+    let marks = Marks::new(service.config.get(), vec![show]);
+    let one_hour_ago = Instant::now() - HISTORY_LASTS;
+    for expected in [1, 1, 2] {
+        if expected == 2 {
+            calendar
+                .refreshed
+                .lock()
+                .unwrap()
+                .insert("SHOW".into(), one_hour_ago);
+        }
+        calendar.refresh_history(&days, &marks);
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+            if refreshes() == expected {
+                break;
+            }
+        }
+        assert_eq!(refreshes(), expected);
+    }
 }

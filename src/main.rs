@@ -6,11 +6,14 @@ use cruncharr::calendar::Calendar;
 use cruncharr::config::{self, ConfigStore};
 use cruncharr::crunchyroll::{Catalog, Session};
 use cruncharr::encoding::Presets;
+use cruncharr::history::History;
 use cruncharr::http::Http;
 use cruncharr::images::ImageCache;
 use cruncharr::language_prefs::LanguagePrefs;
 use cruncharr::logs::LogStore;
 use cruncharr::notifications::Notifier;
+use cruncharr::requests::Requests;
+use cruncharr::sonarr::{Identities, Library, Sonarr};
 use cruncharr::updates::{Updates, CURRENT_VERSION};
 use cruncharr::webhook::WebhookSender;
 use tracing_subscriber::layer::SubscriberExt;
@@ -50,6 +53,22 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
     ));
     let catalog = Arc::new(Catalog::new(http.clone(), session.clone()));
 
+    let sonarr = Arc::new(Sonarr::new(config.clone())?);
+    let identities = Arc::new(Identities::new(sonarr.clone(), catalog.clone()));
+    let history = Arc::new(History::new(
+        config.clone(),
+        sonarr.clone(),
+        identities.clone(),
+        catalog.clone(),
+    ));
+    let requests = Arc::new(Requests::new(
+        config.clone(),
+        sonarr.clone(),
+        identities.clone(),
+        catalog.clone(),
+        history.clone(),
+    ));
+
     let state = AppState {
         logs,
         languages: Arc::new(LanguagePrefs::open(folder.join("language_prefs.json"))),
@@ -57,7 +76,21 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
         images: Arc::new(ImageCache::new(folder.join("imgcache"))?),
         webhooks,
         session: session.clone(),
-        calendar: Arc::new(Calendar::new(config.clone(), http, catalog.clone())),
+        calendar: Arc::new(Calendar::new(
+            config.clone(),
+            http,
+            catalog.clone(),
+            history.clone(),
+        )),
+        library: Arc::new(Library::new(
+            sonarr.clone(),
+            identities,
+            catalog.clone(),
+            folder.join("sonarr-library-identities.json"),
+        )),
+        history,
+        sonarr,
+        requests: requests.clone(),
         catalog,
         config: config.clone(),
     };
@@ -74,6 +107,7 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
         let updates = Arc::new(Updates::default());
         tokio::spawn(async move { updates.keep_checking(config, notifier).await });
         tokio::spawn(async move { session.start().await });
+        tokio::spawn(async move { requests.keep_synchronized().await });
     }
     let app = api::router(state, guards, legacy);
     let listener = tokio::net::TcpListener::bind(listen_address()?).await?;

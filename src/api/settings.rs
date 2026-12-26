@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{ApiError, AppState, Body};
-use crate::config::{describe, Config};
+use crate::config::{self, describe, Config, CONFIGURED_SECRET};
 use crate::webhook;
 
 pub fn routes() -> Router<AppState> {
@@ -15,6 +15,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/config/defaults", get(defaults))
         .route("/api/v1/config/reset", post(reset))
         .route("/api/v1/config/webhook/test", post(test_webhook))
+        .route("/api/v1/config/sonarr/test", post(test_sonarr))
 }
 
 async fn show(State(state): State<AppState>) -> Json<Value> {
@@ -37,6 +38,7 @@ async fn update(
     tracing::info!("Configuration saved to {}", state.config.path().display());
     let session = state.session.clone();
     tokio::spawn(async move { session.apply_settings(&before).await });
+    state.requests.retry_now();
     Ok(Json(
         json!({"success": true, "message": "Configuration saved"}),
     ))
@@ -94,4 +96,49 @@ async fn test_webhook(
         "Webhook test sent successfully (saved headers are only sent to the saved URL; save first to test with them)"
     };
     Ok(Json(json!({"success": true, "message": message})))
+}
+
+/// The settings as they are in the form. What is missing is taken from the saved ones.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct SonarrTest {
+    host: Option<String>,
+    port: Option<i32>,
+    use_ssl: Option<bool>,
+    url_base: Option<String>,
+    api_key: Option<String>,
+}
+
+async fn test_sonarr(
+    State(state): State<AppState>,
+    Body(request): Body<SonarrTest>,
+) -> Json<Value> {
+    let saved = state.config.get().sonarr.clone();
+    let new_key = request
+        .api_key
+        .filter(|key| !key.is_empty() && key != CONFIGURED_SECRET);
+    let uses_saved_key = new_key.is_none() && saved.api_key.as_ref().is_some_and(|k| !k.is_empty());
+    let settings = config::Sonarr {
+        host: request
+            .host
+            .filter(|host| !host.trim().is_empty())
+            .or(saved.host.clone()),
+        port: request.port.filter(|port| *port > 0).unwrap_or(saved.port),
+        use_ssl: request.use_ssl.unwrap_or(saved.use_ssl),
+        url_base: request.url_base.or(saved.url_base.clone()),
+        api_key: new_key.or(saved.api_key.clone()),
+        ..saved.clone()
+    };
+    // The saved key is only for the Sonarr it was saved with, not for any address someone enters.
+    let host = |settings: &config::Sonarr| {
+        let host = settings.host.as_deref().unwrap_or_default();
+        host.trim().to_lowercase()
+    };
+    let result = if uses_saved_key && host(&settings) != host(&saved) {
+        Err("Enter the API key for this Sonarr address before testing it.".into())
+    } else {
+        state.sonarr.test(&settings).await
+    };
+    let (Ok(message) | Err(message)) = &result;
+    Json(json!({"success": result.is_ok(), "message": message}))
 }

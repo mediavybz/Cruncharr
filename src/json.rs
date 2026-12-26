@@ -15,6 +15,24 @@ pub fn from_value<T: DeserializeOwned>(value: Value) -> serde_json::Result<T> {
     T::deserialize(Node::from(&with_lower_names(value)))
 }
 
+/// Reads the answer of another service. A field without a value counts as missing.
+pub fn from_answer<T: DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    let mut value = serde_json::from_str(text)?;
+    remove_nulls(&mut value);
+    serde_json::from_value(value)
+}
+
+pub fn remove_nulls(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(remove_nulls),
+        Value::Object(map) => {
+            map.retain(|_, value| !value.is_null());
+            map.values_mut().for_each(remove_nulls);
+        }
+        _ => {}
+    }
+}
+
 /// `SeriesId` becomes `seriesId`. Codes used as names, such as `ja-JP` or `G4PH0WXVJ`, stay as
 /// they are.
 fn with_lower_names(value: Value) -> Value {

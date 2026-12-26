@@ -7,13 +7,17 @@ pub mod crunchyroll;
 pub mod encoding;
 pub mod files;
 pub mod hardware;
+pub mod history;
 pub mod http;
 pub mod images;
 pub mod json;
 pub mod language_prefs;
 pub mod languages;
 pub mod logs;
+pub mod moment;
 pub mod notifications;
+pub mod requests;
+pub mod sonarr;
 #[cfg(test)]
 mod test_support;
 pub mod updates;

@@ -42,12 +42,26 @@ impl std::fmt::Display for Failure {
     }
 }
 
+impl From<Failure> for String {
+    fn from(failure: Failure) -> Self {
+        failure.reason
+    }
+}
+
 impl Failure {
     pub fn new(reason: impl Into<String>) -> Self {
         Self {
             status: None,
             body: String::new(),
             reason: reason.into(),
+        }
+    }
+
+    /// The same failure in words that say more to the user.
+    pub fn because(self, reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            ..self
         }
     }
 

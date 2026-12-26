@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 
 use super::numbering;
 use crate::catalog::{Episode, EpisodeVersion, Series};
+use crate::json::remove_nulls;
 
 /// Grids show artwork about 150 to 300 pixels wide. This stays sharp on screens with double
 /// resolution at half the size of the largest picture.
@@ -41,17 +42,6 @@ pub fn read_page<T: DeserializeOwned>(text: &str) -> Result<Page<T>, String> {
         received: items.len(),
         items: items.into_iter().filter_map(read).collect(),
     })
-}
-
-fn remove_nulls(value: &mut Value) {
-    match value {
-        Value::Array(items) => items.iter_mut().for_each(remove_nulls),
-        Value::Object(map) => {
-            map.retain(|_, value| !value.is_null());
-            map.values_mut().for_each(remove_nulls);
-        }
-        _ => {}
-    }
 }
 
 /// Pictures by kind, each in several sizes.

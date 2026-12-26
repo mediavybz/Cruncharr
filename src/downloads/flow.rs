@@ -1,0 +1,394 @@
+//! The way of an episode from the queue to a finished file.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+
+use super::choice;
+use super::fetch::Fetcher;
+use super::making::{Made, Making};
+use super::naming::InSonarr;
+use super::{Downloader, Failed, Finished, Report, Work, Workload};
+use crate::catalog::Episode;
+use crate::config::{self, Config, ConfigStore};
+use crate::crunchyroll::{Catalog, Session};
+use crate::encoding::{Preset, Presets};
+use crate::history::{self, History, Languages, Place};
+use crate::http::Http;
+use crate::requests::Requests;
+use crate::sonarr::{NamingRules, Sonarr};
+
+/// The episodes of a season often finish shortly after one another.
+const BETWEEN_REFRESHES: Duration = Duration::from_secs(30);
+
+pub struct Downloads {
+    pub config: Arc<ConfigStore>,
+    pub http: Arc<Http>,
+    pub session: Arc<Session>,
+    pub catalog: Arc<Catalog>,
+    pub history: Arc<History>,
+    pub sonarr: Arc<Sonarr>,
+    pub requests: Arc<Requests>,
+    pub presets: Arc<Presets>,
+    pub workload: Arc<Workload>,
+    pub fetcher: Box<dyn Fetcher>,
+    /// When the shows of finished downloads were last brought up to date.
+    pub refreshed: Mutex<HashMap<String, Instant>>,
+}
+
+impl Downloader for Downloads {
+    fn download(self: Arc<Self>, episode: Episode, report: Report) -> Work {
+        Box::pin(async move { self.run(episode, &report).await })
+    }
+}
+
+impl Downloads {
+    async fn run(
+        self: &Arc<Self>,
+        mut episode: Episode,
+        report: &Report,
+    ) -> Result<Finished, Failed> {
+        let mut settings = Config::clone(&self.config.get());
+        let preset = self.preset(&settings.download)?;
+        if settings.history.enabled {
+            match self.history.overrides(&episode) {
+                Ok(own) => choice::apply_overrides(&mut episode, &mut settings.download, own),
+                Err(reason) => tracing::warn!("What is set for the show is ignored: {reason}"),
+            }
+        }
+        if let Some(path) = self.existing(&mut episode, &settings, report).await? {
+            return Ok(old(episode, Some(path)));
+        }
+        report.doing(0.0, "Authenticating...");
+        self.check_account().await?;
+        if choice::needs_details(&episode, &settings.download) {
+            report.doing(10.0, "Fetching episode info...");
+            self.load_details(&mut episode, &settings.download).await?;
+            if let Some(path) = self.existing(&mut episode, &settings, report).await? {
+                return Ok(old(episode, Some(path)));
+            }
+        }
+        if is_for_sonarr(&episode, &settings) {
+            report.doing(10.0, "Registering series with Sonarr...");
+            let prepared = self.requests.prepare(&mut episode, true, None).await;
+            let prepared = prepared.map_err(|refused| {
+                Failed::for_good(format!("Sonarr registration failed: {refused}"))
+            })?;
+            if prepared.is_in_sonarr {
+                report.doing(100.0, "Already in Sonarr");
+                return Ok(old(episode, None));
+            }
+        }
+        if settings.download.download_only_with_all_selected_dubsub {
+            if let Some(reason) = choice::missing_languages(&episode, &settings.download) {
+                return Err(Failed::for_good(reason));
+            }
+        }
+
+        let version_id = choice::choose_version(&mut episode, &settings.download);
+        let in_sonarr = self.find_in_sonarr(&episode, &settings).await?;
+        let made = {
+            let making = Making {
+                app: self,
+                episode: &episode,
+                version_id: &version_id,
+                in_sonarr: &in_sonarr,
+                settings: &settings,
+                preset: preset.as_ref(),
+                report,
+            };
+            making.make().await?
+        };
+        report.doing(100.0, "Complete");
+        self.finish(&mut episode, &settings, &made).await?;
+        Ok(Finished {
+            episode,
+            path: Some(made.path),
+            is_old: false,
+        })
+    }
+
+    fn preset(&self, settings: &config::Download) -> Result<Option<Preset>, Failed> {
+        if !settings.encode_enabled {
+            return Ok(None);
+        }
+        let name = settings.encoding_preset.as_deref().unwrap_or_default();
+        let preset = self.presets.get(name).ok_or_else(|| {
+            Failed::for_good(
+                "The selected encoding preset is missing. Choose an existing preset in \
+                 Settings / Muxing.",
+            )
+        })?;
+        Ok(Some(preset))
+    }
+
+    async fn check_account(&self) -> Result<(), Failed> {
+        let is_signed_in = self.session.account().await.is_some();
+        let status = self.session.status();
+        match status.error {
+            Some(reason) => Err(Failed::for_now(format!(
+                "Crunchyroll sign-in is temporarily unavailable: {reason}"
+            ))),
+            None if is_signed_in && status.has_premium => Ok(()),
+            None if is_signed_in => Err(Failed::for_good(
+                "A Crunchyroll Premium account is required to download.",
+            )),
+            // Signed in, but the profile could not be loaded yet.
+            None if !self.session.viewer().is_empty() => Err(Failed::for_now(
+                "Crunchyroll sign-in is temporarily unavailable: it did not send your profile.",
+            )),
+            None => Err(Failed::for_good(
+                "Authentication failed. Please log in to your Crunchyroll account.",
+            )),
+        }
+    }
+
+    async fn load_details(
+        &self,
+        episode: &mut Episode,
+        settings: &config::Download,
+    ) -> Result<(), Failed> {
+        match self.catalog.episode(&episode.id, None).await {
+            Ok(found) => choice::take_details(episode, found, settings),
+            Err(failure) if episode.is_music_video => {
+                tracing::info!("No details about {}: {failure}", episode.id);
+            }
+            // Without them, the file could get the wrong language or name.
+            Err(failure) => {
+                return Err(Failed {
+                    may_work_later: failure.is_temporary(),
+                    reason: failure.to_string(),
+                })
+            }
+        }
+        Ok(())
+    }
+
+    /// The file of an earlier download that has everything that is wanted now.
+    async fn existing(
+        &self,
+        episode: &mut Episode,
+        settings: &Config,
+        report: &Report,
+    ) -> Result<Option<PathBuf>, Failed> {
+        if !settings.history.enabled || settings.download.replace_existing_files {
+            return Ok(None);
+        }
+        let Some((dubs, subs)) = choice::expected(episode, &settings.download) else {
+            return Ok(None);
+        };
+        let downloads = self
+            .history
+            .downloads(0, usize::MAX)
+            .unwrap_or_else(|reason| {
+                tracing::warn!("Earlier downloads are not known: {reason}");
+                Vec::new()
+            });
+        let complete = downloads
+            .into_iter()
+            .filter(|d| d.episode_id == episode.id && d.has(&dubs, &subs) && d.file_exists());
+        let Some(download) = complete.max_by_key(|download| download.downloaded_at) else {
+            return Ok(None);
+        };
+        let path = PathBuf::from(&download.output_path);
+        tracing::info!("{} is already downloaded: {}", episode.id, path.display());
+        complete_from(episode, &download);
+        let languages = Languages {
+            dubs: &download.audio_languages,
+            subs: &download.subtitle_languages,
+        };
+        if let Err(reason) = self.note_in_history(episode, languages) {
+            tracing::warn!("{} is not marked in History: {reason}", episode.id);
+        }
+        if is_for_sonarr(episode, settings) {
+            self.register_existing(episode, &path)
+                .await
+                .map_err(|reason| {
+                    Failed::for_good(format!(
+                    "The download already exists, but Sonarr import registration failed: {reason}"
+                ))
+                })?;
+        }
+        report.doing(100.0, "Already downloaded");
+        Ok(Some(path))
+    }
+
+    async fn register_existing(&self, episode: &mut Episode, path: &Path) -> Result<(), String> {
+        let prepared = self.requests.prepare(episode, true, None).await;
+        if prepared
+            .map_err(|refused| refused.to_string())?
+            .is_in_sonarr
+        {
+            return Ok(());
+        }
+        let series_id = episode.series_id.as_deref().unwrap_or_default();
+        self.requests
+            .register_import(series_id, &episode.id, path)
+            .await
+    }
+
+    async fn find_in_sonarr(
+        &self,
+        episode: &Episode,
+        settings: &Config,
+    ) -> Result<InSonarr, Failed> {
+        if !settings.sonarr.enabled {
+            return Ok(InSonarr::default());
+        }
+        let uses_numbers = settings.sonarr.use_sonarr_numbering;
+        match self.history.find_in_sonarr(episode).await {
+            Ok((series, episode)) => Ok(InSonarr {
+                rules: match series.is_some() && uses_numbers {
+                    true => self.sonarr.naming().await,
+                    false => NamingRules::default(),
+                },
+                series,
+                episode,
+            }),
+            // A name of our own would not be recognized as this episode later.
+            Err(reason) if uses_numbers => Err(Failed::for_now(format!(
+                "Sonarr cannot tell its name for this episode right now: {reason}"
+            ))),
+            Err(reason) => {
+                tracing::warn!("{} gets no names from Sonarr: {reason}", episode.id);
+                Ok(InSonarr::default())
+            }
+        }
+    }
+
+    /// Tells History, Sonarr and Crunchyroll about a new file.
+    async fn finish(
+        self: &Arc<Self>,
+        episode: &mut Episode,
+        settings: &Config,
+        made: &Made,
+    ) -> Result<(), Failed> {
+        if settings.history.enabled {
+            if let Err(reason) = self.record(episode, settings, made) {
+                tracing::warn!("{} is not recorded in History: {reason}", episode.id);
+            }
+        }
+        let series_id = episode.series_id.clone().unwrap_or_default();
+        if is_for_sonarr(episode, settings) && !settings.download.skip_muxing {
+            let registered = self
+                .requests
+                .register_import(&series_id, &episode.id, &made.path);
+            registered.await.map_err(Failed::for_good)?;
+        }
+        if settings.crunchyroll.mark_as_watched {
+            if let Err(failure) = self.catalog.mark_watched(&episode.id).await {
+                tracing::warn!("{} is not marked as watched: {failure}", episode.id);
+            }
+        }
+        if settings.history.enabled && self.is_refresh_due(&series_id) {
+            // History shows the whole show, not only what was downloaded of it.
+            let app = self.clone();
+            tokio::spawn(async move {
+                if let Err(reason) = app.history.refresh(&series_id, None).await {
+                    tracing::warn!("{series_id} is not up to date in History: {reason}");
+                }
+            });
+        }
+        Ok(())
+    }
+
+    fn is_refresh_due(&self, series_id: &str) -> bool {
+        let mut refreshed = self.refreshed.lock().unwrap();
+        refreshed.retain(|_, at| at.elapsed() < BETWEEN_REFRESHES);
+        let is_due = !series_id.is_empty() && !refreshed.contains_key(series_id);
+        if is_due {
+            refreshed.insert(series_id.to_owned(), Instant::now());
+        }
+        is_due
+    }
+
+    fn record(&self, episode: &mut Episode, settings: &Config, made: &Made) -> Result<(), String> {
+        let mut dubs = made.dubs.clone();
+        if dubs.is_empty() {
+            dubs = choice::requested_dubs(episode, &settings.download);
+        }
+        let languages = Languages {
+            dubs: &dubs,
+            subs: &made.subs,
+        };
+        let noted = self.note_in_history(episode, languages);
+        let size = std::fs::metadata(&made.path).map_or(0, |file| file.len());
+        self.history.add_download(history::Download {
+            episode_id: episode.id.clone(),
+            series_id: episode.series_id.clone().unwrap_or_default(),
+            series_title: episode.series_title.clone(),
+            episode_title: episode.title.clone(),
+            season_number: episode.season_number,
+            episode_number: episode.episode_number,
+            episode: episode.episode.clone(),
+            audio_language: dubs[0].clone(),
+            audio_languages: dubs,
+            subtitle_languages: made.subs.clone(),
+            downloaded_at: Utc::now(),
+            output_path: made.path.to_string_lossy().into_owned(),
+            file_size_bytes: size as i64,
+        })?;
+        noted
+    }
+
+    fn note_in_history(&self, episode: &mut Episode, languages: Languages) -> Result<(), String> {
+        let is_missing = |id: &Option<String>| id.as_ref().is_none_or(|id| id.trim().is_empty());
+        if is_missing(&episode.series_id) {
+            let names = [&episode.series_title, &episode.guid, &episode.id];
+            let name = names.into_iter().find(|name| !name.trim().is_empty());
+            episode.series_id = name.cloned();
+        }
+        let series = episode.series_id.clone().unwrap_or_default();
+        if is_missing(&episode.season_id) {
+            episode.season_id = Some(format!("{series}|S{}", episode.season_number));
+        }
+        self.history.update(std::slice::from_ref(episode))?;
+        let place = Place {
+            series: &series,
+            season: episode.season_id.as_deref().unwrap_or_default(),
+            episode: &episode.id,
+        };
+        self.history.mark_downloaded(place, Some(languages))
+    }
+}
+
+fn old(episode: Episode, path: Option<PathBuf>) -> Finished {
+    Finished {
+        episode,
+        path,
+        is_old: true,
+    }
+}
+
+fn is_for_sonarr(episode: &Episode, settings: &Config) -> bool {
+    !episode.is_music_video && settings.sonarr.enabled && settings.sonarr.auto_add_series
+}
+
+/// Fills in what an earlier download knew about an episode that was queued by its id alone.
+fn complete_from(episode: &mut Episode, download: &history::Download) {
+    let is_missing = |text: &str| text.trim().is_empty();
+    if is_missing(episode.series_id.as_deref().unwrap_or_default()) {
+        episode.series_id = Some(download.series_id.clone());
+    }
+    if is_missing(&episode.series_title) {
+        episode.series_title = download.series_title.clone();
+    }
+    if is_missing(&episode.title) {
+        episode.title = download.episode_title.clone();
+    }
+    if episode.season_number <= 0 {
+        episode.season_number = download.season_number;
+    }
+    if episode.episode_number <= 0 {
+        episode.episode_number = download.episode_number;
+    }
+    if is_missing(episode.episode.as_deref().unwrap_or_default()) {
+        episode.episode = download.episode.clone();
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -650,3 +650,81 @@ fn an_order_is_kept_and_the_sum_is_the_highest() {
     assert_eq!(best_in_order(&scores), [0, 2]);
     assert_eq!(best_in_order(&[vec![0.5, 0.5, 0.6]]), [2]);
 }
+
+fn in_sonarr(id: i32, season: i32, number: i32, title: &str) -> sonarr::Episode {
+    sonarr::Episode {
+        id,
+        season_number: season,
+        episode_number: number,
+        title: title.into(),
+        ..sonarr::Episode::default()
+    }
+}
+
+fn on_crunchyroll(title: &str, season: i32, number: i32, label: &str) -> catalog::Episode {
+    catalog::Episode {
+        id: "E1".into(),
+        title: title.into(),
+        series_title: "Example".into(),
+        season_id: Some("S1".into()),
+        season_title: Some(format!("Season {season}")),
+        season_number: season,
+        episode_number: number,
+        episode: Some(label.into()),
+        ..catalog::Episode::default()
+    }
+}
+
+fn guess(episode: &catalog::Episode, targets: &[sonarr::Episode]) -> Option<i32> {
+    guess_episode(episode, targets).map(|found| found.id)
+}
+
+#[test]
+fn a_special_is_not_taken_for_a_regular_episode_with_its_number() {
+    let ova = catalog::Episode {
+        season_title: Some("Specials".into()),
+        ..on_crunchyroll("Brand New OVA", 4, 1, "1")
+    };
+    let mut pilot = in_sonarr(1001, 1, 1, "Unrelated Pilot");
+    pilot.absolute_episode_number = Some(1);
+    assert_eq!(guess(&ova, &[pilot]), None);
+}
+
+#[test]
+fn a_title_or_a_description_says_more_than_a_number() {
+    let digression = on_crunchyroll("Digression: Hinata Sakaguchi", 2, 24, "24.9");
+    let targets = [
+        in_sonarr(2024, 2, 24, "Octagram"),
+        in_sonarr(2007, 0, 7, "Digression - Hinata Sakaguchi"),
+    ];
+    assert_eq!(guess(&digression, &targets), Some(2007));
+
+    let overview = "A look back at Season 1 and a short preview of what's to come!";
+    let special = catalog::Episode {
+        description: Some(overview.into()),
+        ..on_crunchyroll("Wistoria: Wand and Sword Special Episode", 2, 1, "SP")
+    };
+    let title = "Season 2 Broadcast Commemorative Special Compilation Episode";
+    let mut same = in_sonarr(2002, 0, 2, title);
+    same.overview = overview.into();
+    let targets = [in_sonarr(2101, 2, 1, "The Boy with No Talent"), same];
+    assert_eq!(guess(&special, &targets), Some(2002));
+}
+
+#[test]
+fn a_number_that_counts_through_all_seasons_is_understood() {
+    let plan = on_crunchyroll("The Purification Plan", 3, 278, "278");
+    let mut same = in_sonarr(4278, 8, 5, "Purification Strategy");
+    same.absolute_episode_number = Some(278);
+    assert_eq!(guess(&plan, &[same]), Some(4278));
+}
+
+#[test]
+fn a_repeated_title_does_not_beat_the_number() {
+    let promise = on_crunchyroll("The Promise", 2, 3, "3");
+    let targets = [
+        in_sonarr(2203, 2, 3, "A Promise"),
+        in_sonarr(1108, 1, 8, "The Promise"),
+    ];
+    assert_eq!(guess(&promise, &targets), Some(2203));
+}

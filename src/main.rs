@@ -1,10 +1,13 @@
+use std::future::IntoFuture;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use cruncharr::api::{self, AppState, Guards, LegacyApp};
 use cruncharr::calendar::Calendar;
 use cruncharr::config::{self, ConfigStore};
 use cruncharr::crunchyroll::{Catalog, Session};
+use cruncharr::downloads::{Downloads, MemoryBudget, NoFetcher, Workload};
 use cruncharr::encoding::Presets;
 use cruncharr::history::History;
 use cruncharr::http::Http;
@@ -12,13 +15,19 @@ use cruncharr::images::ImageCache;
 use cruncharr::language_prefs::LanguagePrefs;
 use cruncharr::logs::LogStore;
 use cruncharr::notifications::Notifier;
-use cruncharr::requests::Requests;
+use cruncharr::queue::Queue;
+use cruncharr::requests::{Holds, Requests};
 use cruncharr::sonarr::{Identities, Library, Sonarr};
 use cruncharr::updates::{Updates, CURRENT_VERSION};
 use cruncharr::webhook::WebhookSender;
+use tokio::time::MissedTickBehavior;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::EnvFilter;
+
+/// How long requests may take once the app was told to stop.
+const LAST_ANSWERS: Duration = Duration::from_secs(3);
+const BETWEEN_ROUNDS: Duration = Duration::from_secs(10);
 
 #[tokio::main]
 async fn main() {
@@ -69,10 +78,34 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
         history.clone(),
     ));
 
+    let presets = Arc::new(Presets::open(folder.join("encoding-presets")));
+    let workload = Arc::new(Workload::new(config.clone(), MemoryBudget::default()));
+    let downloads = Arc::new(Downloads {
+        config: config.clone(),
+        http: http.clone(),
+        session: session.clone(),
+        catalog: catalog.clone(),
+        history: history.clone(),
+        sonarr: sonarr.clone(),
+        requests: requests.clone(),
+        presets: presets.clone(),
+        workload: workload.clone(),
+        fetcher: Box::new(NoFetcher),
+        refreshed: Default::default(),
+    });
+    let queue = Arc::new(Queue::open(
+        config.clone(),
+        downloads,
+        notifier.clone(),
+        workload.clone(),
+    ));
+    let holds = Holds::new(config.clone(), sonarr.clone(), history.clone());
+    let updates = Arc::new(Updates::default());
+
     let state = AppState {
         logs,
         languages: Arc::new(LanguagePrefs::open(folder.join("language_prefs.json"))),
-        presets: Arc::new(Presets::open(folder.join("encoding-presets"))),
+        presets,
         images: Arc::new(ImageCache::new(folder.join("imgcache"))?),
         webhooks,
         session: session.clone(),
@@ -91,6 +124,9 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
         history,
         sonarr,
         requests: requests.clone(),
+        queue: queue.clone(),
+        workload,
+        updates: updates.clone(),
         catalog,
         config: config.clone(),
     };
@@ -104,10 +140,10 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
 
     let legacy = LegacyApp::from_env();
     if legacy.is_none() {
-        let updates = Arc::new(Updates::default());
         tokio::spawn(async move { updates.keep_checking(config, notifier).await });
         tokio::spawn(async move { session.start().await });
-        tokio::spawn(async move { requests.keep_synchronized().await });
+        tokio::spawn(queue.clone().run());
+        tokio::spawn(keep_sonarr_informed(queue, holds, requests));
     }
     let app = api::router(state, guards, legacy);
     let listener = tokio::net::TcpListener::bind(listen_address()?).await?;
@@ -116,13 +152,43 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
         CURRENT_VERSION,
         listener.local_addr()?
     );
-    axum::serve(
+    let (stopping, stopped) = tokio::sync::oneshot::channel();
+    let server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(stop_requested())
-    .await?;
+    .with_graceful_shutdown(async move {
+        stop_requested().await;
+        let _ = stopping.send(());
+    });
+    tokio::select! {
+        result = server.into_future() => result?,
+        // A page that follows the queue keeps its connection open for good.
+        () = async {
+            let _ = stopped.await;
+            tokio::time::sleep(LAST_ANSWERS).await;
+        } => {}
+    }
     Ok(())
+}
+
+/// Keeps Sonarr from fetching what is downloaded here, and hands over what is finished.
+async fn keep_sonarr_informed(queue: Arc<Queue>, holds: Holds, requests: Arc<Requests>) {
+    let mut rounds = tokio::time::interval(BETWEEN_ROUNDS);
+    rounds.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    loop {
+        rounds.tick().await;
+        let held = match requests.importing().await {
+            Ok(importing) => holds.update(queue.expected(), importing).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = held {
+            tracing::warn!("Episodes in Sonarr will be held or released later: {error}");
+        }
+        if let Err(error) = requests.synchronize().await {
+            tracing::warn!("Sonarr requests will be tried again: {error}");
+        }
+    }
 }
 
 /// Copies the log to a file for as long as that setting is on.

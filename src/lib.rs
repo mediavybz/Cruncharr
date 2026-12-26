@@ -4,6 +4,7 @@ pub mod calendar;
 pub mod catalog;
 pub mod config;
 pub mod crunchyroll;
+pub mod downloads;
 pub mod encoding;
 pub mod files;
 pub mod hardware;
@@ -16,6 +17,7 @@ pub mod languages;
 pub mod logs;
 pub mod moment;
 pub mod notifications;
+pub mod queue;
 pub mod requests;
 pub mod sonarr;
 #[cfg(test)]

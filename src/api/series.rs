@@ -68,7 +68,7 @@ pub(super) async fn within<T>(
 }
 
 /// Ids become part of an address, so nothing else may be in them.
-fn checked(id: String) -> Result<String, ApiError> {
+pub(super) fn checked(id: String) -> Result<String, ApiError> {
     let is_allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
     if id.is_empty() || id.len() > 64 || !id.chars().all(is_allowed) {
         return Err(ApiError::bad_request("This is not a Crunchyroll id."));

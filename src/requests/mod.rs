@@ -5,6 +5,7 @@ mod file;
 mod holds;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as SyncMutex};
@@ -14,7 +15,6 @@ use chrono::{DateTime, TimeDelta, Utc};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
-use tokio::time::MissedTickBehavior;
 
 use crate::catalog::Episode;
 use crate::config::{self, ConfigStore};
@@ -27,7 +27,6 @@ use crate::sonarr::{Age, Identities, Import, Series, Sonarr};
 use file::StateFile;
 pub use holds::Holds;
 
-const ROUND: Duration = Duration::from_secs(10);
 /// A search that was sent this recently is not sent again.
 const SEARCH_LASTS: TimeDelta = TimeDelta::minutes(30);
 const EPISODES_LAST: TimeDelta = TimeDelta::minutes(10);
@@ -138,6 +137,18 @@ pub enum Refused {
 impl<T: Into<String>> From<T> for Refused {
     fn from(reason: T) -> Self {
         Self::Failed(reason.into())
+    }
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Ambiguous(candidates) => {
+                let titles: Vec<_> = candidates.iter().map(|c| c.title.as_str()).collect();
+                write!(f, "several series could be meant: {}", titles.join(", "))
+            }
+            Self::Failed(reason) => f.write_str(reason),
+        }
     }
 }
 
@@ -465,18 +476,6 @@ impl Requests {
         request.status = "Waiting for Sonarr import".into();
         request.retry_soon();
         self.file.write(requests)
-    }
-
-    /// Runs for as long as the app does.
-    pub async fn keep_synchronized(&self) {
-        let mut rounds = tokio::time::interval(ROUND);
-        rounds.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        loop {
-            rounds.tick().await;
-            if let Err(error) = self.synchronize().await {
-                tracing::warn!("Sonarr requests will be tried again: {error}");
-            }
-        }
     }
 
     /// Does what is due: searches, imports, and now and then a look at the whole library.

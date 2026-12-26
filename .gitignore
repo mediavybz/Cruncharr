@@ -84,7 +84,7 @@ test_cookies.txt
 
 # Runtime data - contains credentials and downloaded content
 config/
-downloads/
+/downloads/
 # Auth token store written at runtime (NEVER commit - contains live CR tokens)
 **/token_*.json
 src/Cruncharr.API/Cruncharr/

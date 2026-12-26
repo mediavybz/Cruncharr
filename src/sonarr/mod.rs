@@ -3,6 +3,7 @@
 mod changes;
 mod identity;
 mod library;
+mod naming;
 pub mod titles;
 
 use std::collections::HashMap;
@@ -22,6 +23,7 @@ use crate::json;
 pub use changes::Import;
 pub use identity::Identities;
 pub use library::{Library, Verified};
+pub use naming::NamingRules;
 
 const ATTEMPTS: u32 = 3;
 /// Names decide where a finished file goes, so an outage must not change them. The last known
@@ -44,6 +46,8 @@ pub struct Series {
     pub title_slug: String,
     pub alternate_titles: Vec<AlternateTitle>,
     pub year: i32,
+    /// The folder of the series, as Sonarr sees it.
+    pub path: String,
     pub statistics: Option<Statistics>,
 }
 
@@ -143,6 +147,7 @@ struct Kept {
     series: Option<Fetched<Series>>,
     episodes: HashMap<i32, Option<Fetched<Episode>>>,
     lookups: HashMap<String, Fetched<Series>>,
+    naming: Option<(Instant, NamingRules)>,
     paused_until: Option<Instant>,
 }
 
@@ -153,6 +158,7 @@ impl Kept {
             series: None,
             episodes: HashMap::new(),
             lookups: HashMap::new(),
+            naming: None,
             paused_until: None,
         }
     }
@@ -319,6 +325,22 @@ impl Sonarr {
             .lookups
             .insert(title.to_owned(), fetched);
         Ok(items)
+    }
+
+    /// How Sonarr names files and folders. Without an answer its usual rules apply.
+    pub async fn naming(&self) -> NamingRules {
+        let connection = Connection::new(&self.config.get().sonarr);
+        let known = self.kept(&connection).naming.clone();
+        if let Some((_, rules)) = known.as_ref().filter(|(at, _)| at.elapsed() < NAMES_LAST) {
+            return rules.clone();
+        }
+        match self.read::<NamingRules>(&connection, "config/naming").await {
+            Ok(rules) => {
+                self.kept(&connection).naming = Some((Instant::now(), rules.clone()));
+                rules
+            }
+            Err(_) => known.map(|(_, rules)| rules).unwrap_or_default(),
+        }
     }
 
     /// Forgets which files and episodes there are. Needed after every change.

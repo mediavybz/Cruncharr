@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 
-use super::matching::{is_film, match_episodes};
+use super::matching::{guess_episode, is_film, match_episodes};
 use super::{History, Series};
+use crate::catalog;
 use crate::sonarr::titles::TitleIndex;
 use crate::sonarr::{self, Age};
 
@@ -127,6 +128,74 @@ impl History {
             match_episodes(show, &episodes, &sonarr_title, anew);
             Ok(())
         })?
+    }
+
+    /// The series and the episode in Sonarr, as far as Sonarr has them. An error means that they
+    /// are linked, but cannot be read now.
+    pub async fn find_in_sonarr(
+        &self,
+        episode: &catalog::Episode,
+    ) -> Result<(Option<sonarr::Series>, Option<sonarr::Episode>), String> {
+        let show_id = episode.series_id.as_deref().unwrap_or_default();
+        let link = || -> Result<_, String> {
+            let show = self.show(show_id)?;
+            let known = show.as_ref().and_then(|show| {
+                let mut episodes = show.episodes();
+                episodes.find(|known| known.id == episode.id)
+            });
+            Ok(known.map(|known| {
+                (
+                    show.as_ref().and_then(|show| show.sonarr_id),
+                    known.sonarr_id,
+                )
+            }))
+        };
+        if let Some((Some(_), None)) = link()? {
+            // Sonarr may have learned about it since. The other episodes help to recognize it.
+            if let Err(reason) = self.link_episodes(show_id, false).await {
+                tracing::warn!("{} could not be linked: {reason}", episode.id);
+            }
+        }
+        if let Some((Some(series_id), Some(episode_id))) = link()? {
+            if let Some(found) = self.linked(series_id, episode_id).await? {
+                return Ok(found);
+            }
+        }
+
+        let guess = async {
+            let title = &episode.series_title;
+            let Some(series) = self.identities.resolve(show_id, title).await? else {
+                return Ok((None, None));
+            };
+            let episodes = self.sonarr.episodes(series.id, Age::Names).await?;
+            let found = guess_episode(episode, &episodes).cloned();
+            Ok((Some(series), found))
+        };
+        let guess: Result<_, crate::http::Failure> = guess.await;
+        Ok(guess.unwrap_or_else(|failure| {
+            tracing::warn!("{} gets no names from Sonarr: {failure}", episode.id);
+            (None, None)
+        }))
+    }
+
+    /// Reads a linked episode. Returns nothing if Sonarr no longer has it.
+    async fn linked(
+        &self,
+        series_id: i32,
+        episode_id: i32,
+    ) -> Result<Option<(Option<sonarr::Series>, Option<sonarr::Episode>)>, String> {
+        let library = self.sonarr.series().await?;
+        let Some(series) = library.iter().find(|series| series.id == series_id) else {
+            return Ok(None);
+        };
+        // The list may be older than the episode.
+        for age in [Age::Names, Age::Now] {
+            let episodes = self.sonarr.episodes(series_id, age).await?;
+            if let Some(found) = episodes.iter().find(|episode| episode.id == episode_id) {
+                return Ok(Some((Some(series.clone()), Some(found.clone()))));
+            }
+        }
+        Ok(None)
     }
 
     /// Links a show to the series the user chose.

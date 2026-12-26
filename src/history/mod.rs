@@ -88,6 +88,26 @@ impl History {
         })
     }
 
+    /// What is set for the show of an episode, which may have been queued by its id alone.
+    pub fn overrides(&self, episode: &catalog::Episode) -> Result<Overrides, String> {
+        let has_episode = |season: &&Season| {
+            let mut episodes = season.episodes.iter();
+            episodes.any(|known| known.id == episode.id)
+        };
+        self.shows.read(|shows| {
+            let by_id = |show: &&Series| Some(&show.id) == episode.series_id.as_ref();
+            let by_episode = |show: &&Series| show.seasons.iter().any(|s| has_episode(&s));
+            let show = shows.iter().find(by_id);
+            let Some(show) = show.or_else(|| shows.iter().find(by_episode)) else {
+                return Overrides::default();
+            };
+            let season = show.season(episode.season_id.as_deref().unwrap_or_default());
+            let season = season.or_else(|| show.seasons.iter().find(has_episode));
+            let own = season.map(Season::overrides).unwrap_or_default();
+            own.or(&show.overrides())
+        })
+    }
+
     /// Adds episodes of one season, or updates them if they are known.
     pub fn update(&self, episodes: &[catalog::Episode]) -> Result<(), String> {
         self.shows.change(|shows| add_season(shows, episodes))

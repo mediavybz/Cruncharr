@@ -233,6 +233,21 @@ pub struct Download {
 }
 
 impl Download {
+    /// Whether the file contains all of these languages.
+    pub fn has(&self, dubs: &[String], subs: &[String]) -> bool {
+        let is_in = |locales: &[String], locale: &String| {
+            locales
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(locale))
+        };
+        let recorded = match self.audio_languages.is_empty() {
+            true => std::slice::from_ref(&self.audio_language),
+            false => &self.audio_languages,
+        };
+        dubs.iter().all(|dub| is_in(recorded, dub))
+            && subs.iter().all(|sub| is_in(&self.subtitle_languages, sub))
+    }
+
     pub fn file_exists(&self) -> bool {
         !self.output_path.trim().is_empty() && Path::new(&self.output_path).is_file()
     }

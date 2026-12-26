@@ -6,10 +6,12 @@ mod calendar;
 mod diagnostics;
 mod encoding;
 mod guards;
+mod health;
 mod history;
 mod languages;
 mod legacy;
 mod media;
+mod queue;
 mod series;
 mod settings;
 mod sonarr;
@@ -23,19 +25,23 @@ use axum::{middleware, Json, Router};
 use bytes::Bytes;
 use serde::de::DeserializeOwned;
 use serde_json::json;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
 
 use crate::calendar::Calendar;
 use crate::config::{ConfigStore, UpdateError};
 use crate::crunchyroll::{Catalog, Session};
+use crate::downloads::Workload;
 use crate::encoding::Presets;
 use crate::history::History;
 use crate::images::ImageCache;
 use crate::language_prefs::LanguagePrefs;
 use crate::logs::LogStore;
+use crate::queue::Queue;
 use crate::requests::Requests;
 use crate::sonarr::{Library, Sonarr};
+use crate::updates::Updates;
 use crate::webhook::WebhookSender;
 pub use guards::Guards;
 pub use legacy::LegacyApp;
@@ -55,6 +61,9 @@ pub struct AppState {
     pub sonarr: Arc<Sonarr>,
     pub library: Arc<Library>,
     pub requests: Arc<Requests>,
+    pub queue: Arc<Queue>,
+    pub workload: Arc<Workload>,
+    pub updates: Arc<Updates>,
 }
 
 /// Choosing episodes of a long show sends back its whole list.
@@ -78,6 +87,8 @@ pub fn router(state: AppState, guards: Guards, legacy: Option<LegacyApp>) -> Rou
         .merge(calendar::routes())
         .merge(history::routes())
         .merge(sonarr::routes())
+        .merge(queue::routes())
+        .merge(health::routes())
         .merge(settings::routes())
         .merge(languages::routes())
         .merge(encoding::write_routes())
@@ -99,12 +110,17 @@ pub fn router(state: AppState, guards: Guards, legacy: Option<LegacyApp>) -> Rou
     };
     app.fallback(assets::serve)
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
-        .layer(CompressionLayer::new())
+        .layer(CompressionLayer::new().compress_when(is_worth_compressing()))
         .layer(middleware::from_fn_with_state(
             Arc::new(guards),
             guards::check,
         ))
         .layer(cors)
+}
+
+/// Videos are compressed already, and the browser could not show how much of one is missing.
+fn is_worth_compressing() -> impl Predicate {
+    DefaultPredicate::new().and(NotForContentType::const_new("application/octet-stream"))
 }
 
 /// An error the page can show.

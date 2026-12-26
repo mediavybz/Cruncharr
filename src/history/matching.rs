@@ -15,6 +15,8 @@ use regex::Regex;
 
 use super::evidence::{is_generic, Text, Words};
 use super::model::{Episode, Season, Series};
+use crate::catalog;
+use crate::crunchyroll::numbering;
 use crate::sonarr;
 use crate::sonarr::titles::{find_film, normalize};
 
@@ -619,6 +621,53 @@ impl<'a> Matching<'a> {
             }
         }
     }
+}
+
+/// Finds a single episode, without the help of the others of its show. A number is no more than a
+/// last resort here, and none at all for a special, which often repeats that of another episode.
+pub fn guess_episode<'a>(
+    episode: &catalog::Episode,
+    targets: &'a [sonarr::Episode],
+) -> Option<&'a sonarr::Episode> {
+    let (season, number) = (episode.season_number, episode.episode_number);
+    let season_title = episode.season_title.as_deref().unwrap_or_default();
+    let is_special = season == 0
+        || is_special_season_title(season_title)
+        || numbering::is_special(episode.episode.as_deref(), Some(number));
+    let mut words = Words::default();
+    let text = words.text(
+        &episode.title,
+        episode.description.as_deref().unwrap_or_default(),
+    );
+    let possible = targets
+        .iter()
+        .filter(|target| !is_special || target.season_number == 0);
+    let mut scored: Vec<_> = possible
+        .map(|target| {
+            let score = text.similarity(&words.text(&target.title, &target.overview));
+            (score, target)
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let same_number = scored.iter().find(|(_, target)| {
+        !is_special && (target.season_number, target.episode_number) == (season, number)
+    });
+    if let Some((best, found)) = scored.first() {
+        let next = scored.get(1).map_or(0.0, |(score, _)| *score);
+        let speaks_for_number =
+            same_number.is_some_and(|(score, same)| same.id != found.id && *score >= SUPPORTS);
+        if *best >= SAME && best - next >= 0.05 && !speaks_for_number {
+            return Some(found);
+        }
+    }
+    let same_absolute_number = || {
+        let mut regular = targets.iter().filter(|_| !is_special && number > 0);
+        regular.find(|target| target.absolute_episode_number == Some(number))
+    };
+    same_number
+        .map(|(_, target)| *target)
+        .or_else(same_absolute_number)
 }
 
 /// Assigns every row a column so that the columns are in order and the sum is as high as possible.

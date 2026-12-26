@@ -1,4 +1,6 @@
-//! A Crunchyroll with the shows of a test, for a visitor who is not signed in.
+//! A Crunchyroll with the shows of a test, for visitors and for the user of [`StandIn::sign_in`].
+//!
+//! [`StandIn::sign_in`]: super::StandIn::sign_in
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -14,6 +16,7 @@ pub struct Shows {
     pub list: Vec<Show>,
     /// Requests for a path that ends like this fail.
     pub broken: Vec<String>,
+    pub has_premium: bool,
 }
 
 pub struct Show {
@@ -93,6 +96,19 @@ impl FakeCrunchyroll {
         let found: Vec<Value> = match path.split('/').collect::<Vec<_>>()[..] {
             ["", "auth", "v1", "token"] => {
                 return Answer::ok(r#"{"access_token":"visitor","expires_in":300}"#)
+            }
+            ["", "accounts", "v1", "me", "multiprofile"] => {
+                let profile =
+                    json!({"username": "viewer", "profile_id": "p1", "is_selected": true});
+                return Answer::ok(json!({"profiles": [profile]}).to_string());
+            }
+            ["", "subs", "v3", "subscriptions", _] => {
+                let products: &[Value] = if shows.has_premium {
+                    &[json!({"tier": "fan"})]
+                } else {
+                    &[]
+                };
+                return Answer::ok(json!({"subscription_products": products}).to_string());
             }
             ["cms", "series", id] => {
                 let show = shows.list.iter().filter(|show| show.id == id);

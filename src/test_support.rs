@@ -127,6 +127,18 @@ impl StandIn {
         Arc::new(Http::new(self.config.clone()).unwrap())
     }
 
+    /// Saves a sign-in that is good for an hour. Sessions opened later use it.
+    pub fn sign_in(&self) {
+        let token = serde_json::json!({
+            "access_token": "account",
+            "refresh_token": "saved",
+            "account_id": "acct",
+            "device_id": "dev",
+            "expires": chrono::Utc::now() + chrono::TimeDelta::hours(1),
+        });
+        std::fs::write(self.dir.path().join("token_tv.json"), token.to_string()).unwrap();
+    }
+
     pub fn session(&self) -> Session {
         let notifier = Notifier::new(self.config.clone(), WebhookSender::new().unwrap());
         Session::open(self.config.clone(), self.http(), Arc::new(notifier))

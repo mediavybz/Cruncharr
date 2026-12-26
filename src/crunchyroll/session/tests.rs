@@ -191,8 +191,10 @@ async fn another_kind_of_device_uses_its_own_sign_in() {
 #[test]
 fn sign_in_files_of_the_earlier_app_are_read() {
     let dir = tempfile::tempdir().unwrap();
-    let mut config = Config::default();
-    config.token_file = dir.path().join("token.json").to_string_lossy().into_owned();
+    let config = Config {
+        token_file: dir.path().join("token.json").to_string_lossy().into_owned(),
+        ..Config::default()
+    };
     let write = |content| std::fs::write(token_path(&config), content).unwrap();
     write(
         r#"{"access_token":"a","refresh_token":"r","expires_in":300,"token_type":"Bearer","scope":null,"country":"US","account_id":"acct","profile_id":"p","device_id":"d","expires":"2099-12-26T17:00:00.1234567-05:00"}"#,

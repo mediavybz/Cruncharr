@@ -2,11 +2,16 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use cruncharr::api::{self, AppState, Guards, LegacyApp};
+use cruncharr::calendar::Calendar;
 use cruncharr::config::{self, ConfigStore};
+use cruncharr::crunchyroll::{Catalog, Session};
 use cruncharr::encoding::Presets;
+use cruncharr::http::Http;
 use cruncharr::images::ImageCache;
 use cruncharr::language_prefs::LanguagePrefs;
 use cruncharr::logs::LogStore;
+use cruncharr::notifications::Notifier;
+use cruncharr::updates::{Updates, CURRENT_VERSION};
 use cruncharr::webhook::WebhookSender;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -35,13 +40,26 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&folder)?;
     follow_log_setting(config.clone(), logs.clone());
 
+    let webhooks = WebhookSender::new()?;
+    let notifier = Arc::new(Notifier::new(config.clone(), webhooks.clone()));
+    let http = Arc::new(Http::new(config.clone())?);
+    let session = Arc::new(Session::open(
+        config.clone(),
+        http.clone(),
+        notifier.clone(),
+    ));
+    let catalog = Arc::new(Catalog::new(http.clone(), session.clone()));
+
     let state = AppState {
         logs,
         languages: Arc::new(LanguagePrefs::open(folder.join("language_prefs.json"))),
         presets: Arc::new(Presets::open(folder.join("encoding-presets"))),
         images: Arc::new(ImageCache::new(folder.join("imgcache"))?),
-        webhooks: WebhookSender::new()?,
-        config,
+        webhooks,
+        session: session.clone(),
+        calendar: Arc::new(Calendar::new(config.clone(), http, catalog.clone())),
+        catalog,
+        config: config.clone(),
     };
     let guards = Guards::from_env();
     if !guards.has_api_key() {
@@ -51,11 +69,17 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
-    let app = api::router(state, guards, LegacyApp::from_env());
+    let legacy = LegacyApp::from_env();
+    if legacy.is_none() {
+        let updates = Arc::new(Updates::default());
+        tokio::spawn(async move { updates.keep_checking(config, notifier).await });
+        tokio::spawn(async move { session.start().await });
+    }
+    let app = api::router(state, guards, legacy);
     let listener = tokio::net::TcpListener::bind(listen_address()?).await?;
     tracing::info!(
         "Cruncharr {} listening on {}",
-        env!("CRUNCHARR_VERSION"),
+        CURRENT_VERSION,
         listener.local_addr()?
     );
     axum::serve(

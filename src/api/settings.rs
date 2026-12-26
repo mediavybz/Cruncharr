@@ -30,10 +30,13 @@ async fn update(
     Json(request): Json<Value>,
 ) -> Result<Json<Value>, ApiError> {
     let presets = state.presets.clone();
+    let before = state.config.get();
     state
         .config
         .update_from_request(&request, |name| presets.get(name).is_some())?;
     tracing::info!("Configuration saved to {}", state.config.path().display());
+    let session = state.session.clone();
+    tokio::spawn(async move { session.apply_settings(&before).await });
     Ok(Json(
         json!({"success": true, "message": "Configuration saved"}),
     ))

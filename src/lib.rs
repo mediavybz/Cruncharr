@@ -1,12 +1,20 @@
+pub mod anilist;
 pub mod api;
+pub mod calendar;
+pub mod catalog;
 pub mod config;
+pub mod crunchyroll;
 pub mod encoding;
 pub mod files;
 pub mod hardware;
+pub mod http;
 pub mod images;
 pub mod json;
 pub mod language_prefs;
+pub mod languages;
 pub mod logs;
 pub mod notifications;
+#[cfg(test)]
+mod test_support;
 pub mod updates;
 pub mod webhook;

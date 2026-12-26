@@ -11,6 +11,7 @@ use serde_json::Value;
 use url::{Host, Url};
 
 use crate::config::Notifications;
+use crate::http::with_causes;
 
 const PRIVATE_ADDRESS: &str = "Private, loopback, or link-local IP addresses are not allowed";
 
@@ -69,17 +70,6 @@ impl WebhookSender {
         let response = request.send().await.map_err(|e| with_causes(&e))?;
         Ok(response.status())
     }
-}
-
-/// An error with everything that led to it. The outer message alone rarely says what went wrong.
-pub fn with_causes(error: &dyn std::error::Error) -> String {
-    let mut text = error.to_string();
-    let mut cause = error.source();
-    while let Some(inner) = cause {
-        text = format!("{text}: {inner}");
-        cause = inner.source();
-    }
-    text
 }
 
 /// Checks an address before use, with a reason the user can act on.

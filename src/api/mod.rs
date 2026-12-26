@@ -1,17 +1,20 @@
 //! The HTTP API and the web page.
 
 mod assets;
+mod auth;
+mod calendar;
 mod diagnostics;
 mod encoding;
 mod guards;
 mod languages;
 mod legacy;
 mod media;
+mod series;
 mod settings;
 
 use std::sync::Arc;
 
-use axum::extract::{FromRequest, Request};
+use axum::extract::{DefaultBodyLimit, FromRequest, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{middleware, Json, Router};
@@ -21,7 +24,9 @@ use serde_json::json;
 use tower_http::compression::CompressionLayer;
 use tower_http::cors::{Any, CorsLayer};
 
+use crate::calendar::Calendar;
 use crate::config::{ConfigStore, UpdateError};
+use crate::crunchyroll::{Catalog, Session};
 use crate::encoding::Presets;
 use crate::images::ImageCache;
 use crate::language_prefs::LanguagePrefs;
@@ -38,7 +43,13 @@ pub struct AppState {
     pub presets: Arc<Presets>,
     pub images: Arc<ImageCache>,
     pub webhooks: WebhookSender,
+    pub session: Arc<Session>,
+    pub catalog: Arc<Catalog>,
+    pub calendar: Arc<Calendar>,
 }
+
+/// Choosing episodes of a long show sends back its whole list.
+const LARGEST_BODY: usize = 30_000_000;
 
 pub fn router(state: AppState, guards: Guards, legacy: Option<LegacyApp>) -> Router {
     let origins: Vec<_> = guards.origins().collect();
@@ -51,8 +62,11 @@ pub fn router(state: AppState, guards: Guards, legacy: Option<LegacyApp>) -> Rou
         .merge(encoding::read_routes())
         .merge(media::routes());
     // The C# app keeps these in memory. It stays in charge of them until its last part is gone,
-    // so the two never overwrite each other's files.
+    // so the two never overwrite each other's files or end each other's Crunchyroll session.
     let owned = Router::new()
+        .merge(auth::routes())
+        .merge(series::routes())
+        .merge(calendar::routes())
         .merge(settings::routes())
         .merge(languages::routes())
         .merge(encoding::write_routes())
@@ -73,6 +87,7 @@ pub fn router(state: AppState, guards: Guards, legacy: Option<LegacyApp>) -> Rou
         None => pages.merge(owned).with_state(state),
     };
     app.fallback(assets::serve)
+        .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .layer(CompressionLayer::new())
         .layer(middleware::from_fn_with_state(
             Arc::new(guards),

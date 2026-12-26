@@ -5,7 +5,7 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use super::mux::{AudioFile, VideoFile};
 use super::subtitles::Subtitle;
@@ -20,8 +20,7 @@ pub trait Fetcher: Send + Sync {
 
 pub type Fetching<'a> = Pin<Box<dyn Future<Output = Result<Tracks, Failed>> + Send + 'a>>;
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
 pub struct Order {
     pub episode: Episode,
     /// The version that the video comes from.

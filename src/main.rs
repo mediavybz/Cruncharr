@@ -7,7 +7,7 @@ use cruncharr::api::{self, AppState, Guards, LegacyApp};
 use cruncharr::calendar::Calendar;
 use cruncharr::config::{self, ConfigStore};
 use cruncharr::crunchyroll::{Catalog, Session};
-use cruncharr::downloads::{Downloads, MemoryBudget, NoFetcher, Workload};
+use cruncharr::downloads::{Downloads, FetchProgram, Fetcher, MemoryBudget, NoFetcher, Workload};
 use cruncharr::encoding::Presets;
 use cruncharr::history::History;
 use cruncharr::http::Http;
@@ -80,6 +80,13 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
 
     let presets = Arc::new(Presets::open(folder.join("encoding-presets")));
     let workload = Arc::new(Workload::new(config.clone(), MemoryBudget::default()));
+    let fetcher: Box<dyn Fetcher> = match FetchProgram::find(config.clone(), session.clone()) {
+        Some(program) => Box::new(program),
+        None => {
+            tracing::warn!("Videos cannot be loaded: the program for it is missing");
+            Box::new(NoFetcher)
+        }
+    };
     let downloads = Arc::new(Downloads {
         config: config.clone(),
         http: http.clone(),
@@ -90,7 +97,7 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
         requests: requests.clone(),
         presets: presets.clone(),
         workload: workload.clone(),
-        fetcher: Box::new(NoFetcher),
+        fetcher,
         refreshed: Default::default(),
     });
     let queue = Arc::new(Queue::open(

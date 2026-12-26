@@ -4,6 +4,7 @@ mod chapters;
 mod choice;
 mod encode;
 mod fetch;
+mod fetch_program;
 mod flow;
 mod folder;
 mod fonts;
@@ -21,9 +22,12 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use serde::Deserialize;
+
 use crate::catalog::Episode;
 use crate::http::Failure;
 pub use fetch::{Fetcher, Fetching, NoFetcher, Order, Tracks};
+pub use fetch_program::FetchProgram;
 pub use flow::Downloads;
 pub use memory::{memory_of_process, MemoryBudget};
 pub use workload::{Lane, Slot, Workload};
@@ -45,7 +49,8 @@ pub struct Finished {
     pub is_old: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Failed {
     pub reason: String,
     /// False if another attempt would end in the same way.
@@ -75,7 +80,8 @@ impl From<Failure> for Failed {
 }
 
 /// What a download is doing right now.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Step {
     pub percent: f64,
     pub doing: String,

@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Cruncharr.Core.Tests" />
+    <InternalsVisibleTo Include="cruncharr-fetcher" />
   </ItemGroup>
 
   <ItemGroup>

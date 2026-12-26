@@ -45,6 +45,12 @@ public class DownloadService : IDownloadService
     private readonly ISonarrService? _sonarrService;
     private readonly ISonarrAcquisitionService? _sonarrRequests;
 
+    /// <summary>
+    /// Takes the loaded tracks instead of having them made into a file here. The Rust app sets
+    /// this through Cruncharr.Fetcher and does everything after loading itself.
+    /// </summary>
+    public Action<LoadedTracks>? TracksLoaded { get; init; }
+
     public DownloadService(ICrunchyrollAuthService auth, ICrunchyrollApiService api, ILogger<DownloadService>? logger = null, IHistoryService? history = null, IVideoSyncer? videoSyncer = null, IEncodingService? encodingService = null, IQueueService? queueService = null, ISonarrService? sonarrService = null, ISonarrAcquisitionService? sonarrRequests = null)
     {
         _auth = auth;
@@ -1596,7 +1602,7 @@ public class DownloadService : IDownloadService
             // muxing CC flag and Signs-as-forced all work (ported from upstream
             // CrunchyrollManager.DownloadSubtitles + SubtitleUtils).
             var subtitleFiles = new List<(string Path, string Lang, bool Cc, bool Signs)>();
-            if (!config.Download.SkipSubs && playbackData.Subtitles != null && playbackData.Subtitles.Count > 0)
+            if (TracksLoaded == null && !config.Download.SkipSubs && playbackData.Subtitles != null && playbackData.Subtitles.Count > 0)
             {
                 progress?.Report(new DownloadProgress { State = DownloadState.Downloading, Percent = 80, Doing = "Downloading subtitles..." });
                 // Track (lang|cc|signs) we already wrote to honor SubsDownloadDuplicate.
@@ -1825,6 +1831,19 @@ public class DownloadService : IDownloadService
             foreach (var dropped in DropUndecryptedTracks(downloadedFiles, audioTrackLanguages, requiredTracks))
             {
                 _logger?.LogWarning("Dropping {File}: it could not be decrypted and would not play", Path.GetFileName(dropped));
+            }
+
+            if (TracksLoaded != null)
+            {
+                var audioPaths = audioTrackLanguages.Select(audio => audio.Path).ToHashSet(StringComparer.Ordinal);
+                TracksLoaded(new LoadedTracks(
+                    downloadedFiles
+                        .Where(file => !audioPaths.Contains(file) && !syncVideos.ContainsValue(file))
+                        .Select(file => (file, videoLocales.GetValueOrDefault(file, episode.AudioLocale))).ToList(),
+                    audioTrackLanguages,
+                    playbackData.Subtitles ?? [],
+                    syncVideos));
+                return new DownloadResult { Success = true, Episode = episode };
             }
 
             // Sync Timing: Calculate delays for dubs if enabled
@@ -4465,6 +4484,13 @@ public class PlaybackData
     public bool IsHardsubbed { get; set; }
     public string? HardsubLang { get; set; }
 }
+
+/// <summary>The tracks of one episode, ready to be put into a file.</summary>
+public sealed record LoadedTracks(
+    IReadOnlyList<(string Path, string Lang)> Videos,
+    IReadOnlyList<(string Path, string Lang)> Audio,
+    IReadOnlyList<SubtitleInfo> Subtitles,
+    IReadOnlyDictionary<string, string> Comparisons);
 
 public class SubtitleInfo
 {

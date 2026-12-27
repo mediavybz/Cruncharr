@@ -70,7 +70,7 @@ Desktop.ini
 
 # Logs
 *.log
-logs/
+/logs/
 
 # Temporary files
 *.tmp
@@ -83,7 +83,7 @@ test_output*.txt
 test_cookies.txt
 
 # Runtime data - contains credentials and downloaded content
-config/
+/config/
 /downloads/
 # Auth token store written at runtime (NEVER commit - contains live CR tokens)
 **/token_*.json
@@ -113,7 +113,7 @@ compose.override.yaml
 shots/
 
 # Local third-party tool binaries (ffmpeg etc.) - not used by the Linux image
-tools/
+/tools/
 
 # Desktop/upstream build artifacts (never commit)
 CRD.exe

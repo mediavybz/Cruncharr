@@ -252,9 +252,12 @@ pub fn Control() -> Element {
     };
     rsx! {
         div { class: "scheduler-control",
-            span { class: "hint", title: "Checks scheduled series for new episodes",
+            span {
+                class: "hint",
+                id: "scheduler-status",
+                title: "Checks scheduled series for new episodes",
                 span { class: "status-dot {class}" }
-                span { " Scheduler: {text}" }
+                span { "Scheduler: {text}" }
             }
             button {
                 class: "header-btn",

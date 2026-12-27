@@ -271,7 +271,9 @@ pub fn frame(title: &str, detail: &str, rows: Element) -> Element {
         div { class: "settings-section",
             div { class: "settings-section-header",
                 span { class: "settings-section-title", "{title}" }
-                span { class: "settings-section-desc", "{detail}" }
+                if !detail.is_empty() {
+                    span { class: "settings-section-desc", "{detail}" }
+                }
             }
             div { class: "settings-section-body", {rows} }
         }

@@ -53,13 +53,14 @@ pub fn Messages() -> Element {
             role: "status",
             "aria-live": "polite",
             for message in app.messages.read().iter() {
-                {shown(message)}
+                Toast { key: "{message.id}", message: message.clone() }
             }
         }
     }
 }
 
-fn shown(message: &Message) -> Element {
+#[component]
+fn Toast(message: Message) -> Element {
     let (class, symbol) = match message.kind {
         Kind::Success => ("success", icons::CHECK),
         Kind::Info => ("info", icons::INFO),
@@ -68,7 +69,7 @@ fn shown(message: &Message) -> Element {
     };
     let style = if message.is_leaving { "opacity: 0; transform: translateX(100%);" } else { "" };
     rsx! {
-        div { key: "{message.id}", class: "toast {class}", style,
+        div { class: "toast {class}", style,
             {icon(symbol)}
             span { "{message.text}" }
         }

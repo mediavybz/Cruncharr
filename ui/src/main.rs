@@ -89,23 +89,35 @@ fn start(app: App) {
 #[component]
 fn Content() -> Element {
     let app = use_app();
+    // Every page starts at the top.
+    use_effect(move || {
+        app.visit.read();
+        if let Some(content) = browser::element("content") {
+            content.set_scroll_top(0);
+        }
+    });
     rsx! {
-        // Keys only count in lists. A new one makes a new element, which starts at the top.
-        for visit in [*app.visit.read()] {
-            div { key: "{visit}", class: "content", id: "content",
-                match *app.page.read() {
-                    Page::Downloads => rsx! { downloads::Downloads {} },
-                    Page::AddDownload => rsx! { add_download::AddDownload {} },
-                    Page::Calendar => rsx! { calendar::Calendar {} },
-                    Page::Seasons => rsx! { seasons::Seasons {} },
-                    Page::History => rsx! { history::HistoryPage {} },
-                    Page::Browse => rsx! { browse::Browse {} },
-                    Page::Seasonal => rsx! { seasonal::Seasonal {} },
-                    Page::Account => rsx! { account::AccountPage {} },
-                    Page::Settings => rsx! { settings::SettingsPage {} },
-                }
+        div { class: "content", id: "content",
+            // Another key makes the page anew, also when it is opened once more.
+            for visit in [*app.visit.read()] {
+                OpenPage { key: "{visit}", page: *app.page.read() }
             }
         }
+    }
+}
+
+#[component]
+fn OpenPage(page: Page) -> Element {
+    match page {
+        Page::Downloads => rsx! { downloads::Downloads {} },
+        Page::AddDownload => rsx! { add_download::AddDownload {} },
+        Page::Calendar => rsx! { calendar::Calendar {} },
+        Page::Seasons => rsx! { seasons::Seasons {} },
+        Page::History => rsx! { history::HistoryPage {} },
+        Page::Browse => rsx! { browse::Browse {} },
+        Page::Seasonal => rsx! { seasonal::Seasonal {} },
+        Page::Account => rsx! { account::AccountPage {} },
+        Page::Settings => rsx! { settings::SettingsPage {} },
     }
 }
 
@@ -188,6 +200,7 @@ fn NavLink(page: Page, symbol: Symbol, is_in_sheet: bool) -> Element {
             class: "nav-item",
             class: if is_in_sheet { "nav-secondary" },
             class: if is_active { "active" },
+            "data-page": page.id(),
             "aria-current": is_active.then_some("page"),
             onclick: move |event| {
                 event.prevent_default();

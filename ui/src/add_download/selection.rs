@@ -62,7 +62,6 @@ pub struct Listing {
 pub struct Dub {
     pub code: String,
     pub name: String,
-    pub needs_premium: bool,
 }
 
 #[derive(Debug)]
@@ -133,7 +132,7 @@ fn dubs(data: &Value) -> Vec<Dub> {
         // Crunchyroll sends "und" when it has not set the language of an episode.
         let name = text(&language["name"]).unwrap_or_else(|| code.clone());
         let name = if name == "und" { "Unknown".into() } else { name };
-        dubs.push(Dub { code, name, needs_premium: item["is_premium_only"] == true });
+        dubs.push(Dub { code, name });
     }
     dubs
 }

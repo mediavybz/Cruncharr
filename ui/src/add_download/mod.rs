@@ -359,7 +359,7 @@ pub fn AddDownload() -> Element {
             }
         }
         if let Some(show) = show {
-            div { class: "hint info-line",
+            div { class: "hint info-line", id: "add-default-hint",
                 {icon(icons::INFO)}
                 " "
                 span {
@@ -437,18 +437,12 @@ fn episodes(mut app: App, show: &Show) -> Element {
 }
 
 #[component]
-fn DubButton(
-    name: String,
-    is_on: bool,
-    #[props(default)] needs_premium: bool,
-    onclick: EventHandler,
-) -> Element {
+fn DubButton(name: String, is_on: bool, onclick: EventHandler) -> Element {
     rsx! {
         button {
             r#type: "button",
             class: "dub-option",
             class: if is_on { "selected" },
-            class: if needs_premium { "premium" },
             "aria-pressed": "{is_on}",
             onclick: move |event| {
                 event.stop_propagation();
@@ -524,7 +518,6 @@ fn EpisodeRow(
                             key: "{dub.code}",
                             name: dub.name,
                             is_on: dubs.contains(&dub.code),
-                            needs_premium: dub.needs_premium,
                             onclick: {
                                 let key = listed.key.clone();
                                 move |_| {

@@ -12,7 +12,6 @@ use super::{
 };
 use crate::app::{use_app, App};
 use crate::browser::{self, confirm, run};
-use crate::dates;
 use crate::dialogs::Dialog;
 use crate::icons::{self, icon, Symbol};
 use crate::menu::{Action, Menu};
@@ -265,7 +264,7 @@ fn ShowPoster(show: Rc<Show>, rules: Memo<Rules>) -> Element {
             flag: if show.has_new_episodes { "New" } else { "" },
             badge: show.sonarr_badge(),
             lines: vec![show.progress(&rules.read())],
-            next_air: dates::air_time(&show.sonarr_next_air_date),
+            next_air: show.sonarr_next_air_date.clone(),
             onopen: move |_| open(app, &show),
         }
     }

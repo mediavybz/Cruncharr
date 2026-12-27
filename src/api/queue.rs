@@ -24,7 +24,7 @@ use crate::catalog::{Episode, EpisodeVersion};
 use crate::language_prefs::Track;
 use crate::languages;
 use crate::queue::{Item, State as Stage, View};
-use crate::requests::Refused;
+use crate::requests::{Candidate, Refused};
 
 /// A download reports its progress far more often than anyone can read it.
 const BETWEEN_UPDATES: Duration = Duration::from_millis(250);
@@ -94,6 +94,8 @@ struct Wanted {
     is_music_video: bool,
     /// The series the user chose if several in Sonarr could be meant.
     sonarr_tvdb_id: Option<i32>,
+    /// The user said that Sonarr does not have the series.
+    without_sonarr: bool,
     video_quality: Option<String>,
     title: Option<String>,
     series_title: Option<String>,
@@ -159,10 +161,15 @@ async fn add(
              available without an account.",
         ));
     }
-    let tvdb_id = wanted.sonarr_tvdb_id;
+    let (tvdb_id, without_sonarr) = (wanted.sonarr_tvdb_id, wanted.without_sonarr);
     let mut episode = wanted.into_episode()?;
     let episode_id = episode.id.clone();
 
+    if without_sonarr {
+        let left_out = state.requests.leave_out(&mut episode).await;
+        left_out.map_err(ApiError::internal)?;
+    }
+    let mut lacks_match = false;
     let is_kept_out = || state.history.is_kept_out_of_sonarr(&episode);
     let adds_series = is_for_sonarr && sonarr.auto_add_series;
     if is_for_sonarr && !has_premium || adds_series && !is_kept_out().map_err(ApiError::internal)? {
@@ -170,15 +177,12 @@ async fn add(
         let prepared = match prepared.await {
             Ok(prepared) => prepared,
             Err(Refused::Ambiguous(candidates)) => {
-                let choice = json!({
-                    "message": "Choose the matching Sonarr series before continuing.",
-                    "seriesId": episode.series_id,
-                    "candidates": candidates,
-                });
-                return Ok((StatusCode::CONFLICT, Json(choice)).into_response());
+                return Ok(ask_for_series(&episode, &candidates))
             }
+            Err(Refused::Unknown) => return Ok(ask_for_series(&episode, &[])),
             Err(Refused::Failed(reason)) => return Err(ApiError::internal(reason)),
         };
+        lacks_match = prepared.lacks_match;
         if prepared.is_in_sonarr || !has_premium {
             let answer = json!({
                 "added": !prepared.is_in_sonarr,
@@ -207,6 +211,10 @@ async fn add(
             "Queued, but the queue file could not be saved. This download will be lost if \
              Cruncharr restarts before it finishes; check the queue path and disk space."
         }
+        (true, true) if lacks_match => {
+            "Added to queue, but Sonarr has no matching episode or special yet. You can choose \
+             one in History."
+        }
         (true, true) => "Added to queue",
         (true, false) => "Episode is already in the queue",
     };
@@ -220,6 +228,17 @@ async fn add(
         "state": added.item.progress.state,
     });
     Ok(Json(answer).into_response())
+}
+
+/// The user has to say which series is meant. Without candidates, none has a similar name.
+fn ask_for_series(episode: &Episode, candidates: &[Candidate]) -> Response {
+    let question = json!({
+        "message": "Choose the matching Sonarr series before continuing.",
+        "seriesId": episode.series_id,
+        "seriesTitle": episode.series_title,
+        "candidates": candidates,
+    });
+    (StatusCode::CONFLICT, Json(question)).into_response()
 }
 
 async fn clear(State(state): State<AppState>) -> StatusCode {

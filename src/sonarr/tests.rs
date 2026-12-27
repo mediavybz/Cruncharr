@@ -170,16 +170,17 @@ async fn another_sonarr_does_not_get_the_answers_of_the_first() {
     assert_eq!(service.seen().len(), 2);
 }
 
-/// What the identity of `title` turns out to be, if Sonarr answers like this. Each video lasts
-/// 93 minutes.
+/// What the identity of a show turns out to be, if Sonarr answers like this. Each video lasts 93
+/// minutes. The request for one of them does not say what it is about.
 async fn resolve(
-    title: &str,
+    (title, description): (&str, &str),
     episodes: &[(&str, &str)],
     answer: impl Fn(&Seen) -> Answer + Send + Sync + 'static,
 ) -> (Result<Option<i32>, Failure>, StandIn) {
     let mut season = season("S", 1, episodes);
     for episode in &mut season.episodes {
         episode["duration_ms"] = json!(93 * 60_000);
+        episode["description"] = json!(description);
     }
     let shows = FakeCrunchyroll::new(vec![Show::new("CR", title, vec![season])]);
     let service = StandIn::new(move |request| match request.path.starts_with("/api/v3/") {
@@ -187,8 +188,16 @@ async fn resolve(
         false => shows.answer(request),
     });
     let identities = Identities::new(service.sonarr(), service.catalog());
+    let wanted = crate::catalog::Episode {
+        id: episodes
+            .first()
+            .map_or_else(String::new, |(id, _)| (*id).into()),
+        series_id: Some("CR".into()),
+        series_title: title.into(),
+        ..Default::default()
+    };
     let resolve = || async {
-        let found = identities.resolve("CR", title).await;
+        let found = identities.resolve_show_of(&wanted).await;
         found.map(|series| series.map(|series| series.id))
     };
     let (first, _, _) = tokio::join!(resolve(), resolve(), resolve());
@@ -210,7 +219,7 @@ async fn episodes_tell_two_editions_apart() {
             _ => Answer::ok(WITCHBLADES),
         };
         let episodes = [("E1", "Bewilderment"), ("E2", "Defiance")];
-        let (found, _) = resolve("Witchblade", &episodes, answer).await;
+        let (found, _) = resolve(("Witchblade", ""), &episodes, answer).await;
         assert_eq!(found.unwrap(), expected);
     }
 }
@@ -230,8 +239,39 @@ async fn a_film_is_confirmed_by_the_special_of_its_show() {
             _ => Answer::ok(r#"[{"id":262,"tvdbId":294002,"title":"Overlord"}]"#),
         };
         let film = "Overlord: The Dark Hero";
-        let (found, _) = resolve(film, &[("FILM", film)], answer).await;
+        let (found, _) = resolve((film, ""), &[("FILM", film)], answer).await;
         assert_eq!(found.unwrap(), expected);
+    }
+}
+
+#[tokio::test]
+async fn a_film_that_does_not_name_its_show_is_found_by_its_description() {
+    // "Monster" is a series too, but Sonarr does not know its episodes yet.
+    let about = "Before he was an inmate at Deadman Wonderland, Senji fought a monster.";
+    let special = "Wielder of the Red Knife";
+    for (description, special, expected) in [
+        (about, special, Some(894)),
+        (about, "Behind the Scenes", None),
+        ("Senji was a police officer.", special, None),
+    ] {
+        let answer = move |request: &Seen| match request.path.as_str() {
+            "/api/v3/episode" if request.query["seriesId"] == "492" => Answer::ok("[]"),
+            "/api/v3/episode" => Answer::ok(
+                json!([{"id": 1, "seasonNumber": 0, "title": special, "runtime": 90}]).to_string(),
+            ),
+            "/api/v3/series/lookup" => {
+                Answer::ok(r#"[{"id":0,"tvdbId":251332,"title":"The Dark Red Eleven"}]"#)
+            }
+            _ => Answer::ok(
+                r#"[{"id":894,"tvdbId":248482,"title":"Deadman Wonderland"},
+                    {"id":492,"tvdbId":74599,"title":"Monster"}]"#,
+            ),
+        };
+        let film = "The Red Knife Wielder";
+        // Crunchyroll lists the dub as another version of it.
+        let versions = [("JA", film), ("EN", "The Red Knife Wielder (English Dub)")];
+        let (found, _) = resolve((film, description), &versions, answer).await;
+        assert_eq!(found.unwrap(), expected, "{description} {special}");
     }
 }
 
@@ -245,7 +285,7 @@ fn haganai(request: &Seen) -> Answer {
 #[tokio::test]
 async fn episodes_are_compared_once_for_everybody_who_asks() {
     let episodes = [("E1", "A New Friend"), ("E2", "The Journey")];
-    let (found, service) = resolve("Haganai", &episodes, haganai).await;
+    let (found, service) = resolve(("Haganai", ""), &episodes, haganai).await;
     assert_eq!(found.unwrap(), Some(312));
     let paths = service.paths();
     for path in [
@@ -263,7 +303,7 @@ async fn episodes_are_compared_once_for_everybody_who_asks() {
 
 #[tokio::test]
 async fn a_similar_title_alone_is_not_enough() {
-    let (found, _) = resolve("Haganai", &[("E1", "Orchestra Concert")], haganai).await;
+    let (found, _) = resolve(("Haganai", ""), &[("E1", "Orchestra Concert")], haganai).await;
     assert_eq!(found.unwrap(), None);
 }
 
@@ -274,8 +314,8 @@ async fn what_could_not_be_compared_is_not_known() {
         _ => haganai(request),
     };
     let episodes = [("E1", "A New Friend"), ("E2", "The Journey")];
-    assert!(resolve("Haganai", &episodes, answer).await.0.is_err());
-    assert!(resolve("Haganai", &[], haganai).await.0.is_err());
+    assert!(resolve(("Haganai", ""), &episodes, answer).await.0.is_err());
+    assert!(resolve(("Haganai", ""), &[], haganai).await.0.is_err());
 }
 
 fn with_library(fake: &FakeSonarr) -> (StandIn, Arc<Sonarr>) {

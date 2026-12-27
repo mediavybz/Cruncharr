@@ -30,6 +30,11 @@ pattern!(
     QUALIFIER,
     r"(?i)\s*(?:\((?:[a-z]+\s+)?(?:dub|dubbed|sub|subbed)\)|(?:season|part|cour)\s*\d+|\d+(?:st|nd|rd|th)\s+season|final\s+season)\s*$"
 );
+// Crunchyroll lists some films once more for a dub, or names the language although it has others.
+pattern!(
+    DUB,
+    r"(?i)\s*\((?:[a-z]+\s+)?(?:dub|dubbed|sub|subbed)\)\s*$"
+);
 // TVDB puts the arc and its part in front of some episode titles.
 pattern!(ARC, r"(?i)^.*?\b(?:arc|chapter)\s+[ivxlcdm\d]+:\s*");
 pattern!(ONLY_NUMBERED, r"^(?:episode|ep|chapter|part)?\d+$");
@@ -59,6 +64,11 @@ pub fn normalize(title: &str) -> String {
 fn without_year(title: &str) -> &str {
     YEAR.find(title)
         .map_or(title, |year| &title[..year.start()])
+}
+
+/// "King of Eden (English Dub)" is the same film as "King of Eden".
+pub fn without_dub(title: &str) -> &str {
+    DUB.find(title).map_or(title, |dub| &title[..dub.start()])
 }
 
 fn normalized_words(title: &str) -> impl Iterator<Item = String> {
@@ -164,6 +174,37 @@ impl<'a> TitleIndex<'a> {
         (normalize(show).chars().count() >= 4).then(|| self.find(show))?
     }
 
+    /// Series that may be meant by a title, or that its description mentions.
+    pub fn candidates_with(&self, title: &str, description: &str) -> Vec<&'a Series> {
+        let mut found = self.candidates(title);
+        for series in self.named_in(description) {
+            if found
+                .iter()
+                .all(|other| other.identity() != series.identity())
+            {
+                found.push(series);
+            }
+        }
+        found
+    }
+
+    /// Series that a text mentions by one of their names.
+    fn named_in(&self, text: &str) -> Vec<&'a Series> {
+        const MOST_WORDS: usize = 12;
+        let words: Vec<_> = normalized_words(text).collect();
+        let mut found: IndexSet<usize> = IndexSet::new();
+        for start in 0..words.len() {
+            let mut name = String::new();
+            for word in words[start..].iter().take(MOST_WORDS) {
+                name += word;
+                if name.chars().count() >= 4 {
+                    found.extend(self.editions.get(&name).into_iter().flatten());
+                }
+            }
+        }
+        found.iter().map(|at| &self.series[*at]).collect()
+    }
+
     /// Series that may be meant by a title.
     pub fn candidates(&self, title: &str) -> Vec<&'a Series> {
         let mut found: IndexSet<usize> = IndexSet::new();
@@ -229,7 +270,7 @@ fn shortened(title: &str) -> Vec<String> {
         (without_subtitle, &*without_season),
     ] {
         let key = normalize(shorter);
-        if shorter != longer && key.chars().count() >= 4 {
+        if shorter != longer && key.chars().count() >= 3 {
             keys.push(key);
         }
     }
@@ -255,6 +296,7 @@ pub fn find_film<'a>(
     show: &str,
     episodes: &'a [Episode],
 ) -> Option<&'a Episode> {
+    let film = without_dub(film);
     let show_words = film_words(show);
     let own_words = |title: &str| &film_words(title) - &show_words;
     let words = own_words(film);

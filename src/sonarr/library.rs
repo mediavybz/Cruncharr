@@ -15,6 +15,7 @@ use tokio::sync::watch;
 
 use super::titles::TitleIndex;
 use super::{Connection, Identities, Series, Sonarr};
+use crate::catalog;
 use crate::crunchyroll::Catalog;
 use crate::files;
 use crate::http::Failure;
@@ -176,6 +177,10 @@ impl Library {
         if catalog.is_empty() {
             return Err(Failure::new("Crunchyroll sent an empty catalog"));
         }
+        let about = |show: &catalog::Series| match show.content_type.as_str() {
+            "movie_listing" => show.description.clone().unwrap_or_default(),
+            _ => String::new(),
+        };
         let titles: HashMap<_, _> = catalog
             .iter()
             .filter(|show| !show.title.trim().is_empty())
@@ -207,14 +212,17 @@ impl Library {
                 }
                 let is_known = known.rejected.contains_key(&show.id)
                     || known.matches.get(&show.id).is_some_and(|m| m.expires > now);
-                if !is_known && show.episode_count != Some(0) && !index.candidates(title).is_empty()
+                let about = about(show);
+                if !is_known
+                    && show.episode_count != Some(0)
+                    && !index.candidates_with(title, &about).is_empty()
                 {
                     known.pending.insert(show.id.clone());
-                    unsure.push((show.id.clone(), (*title).to_owned()));
+                    unsure.push((show.id.clone(), (*title).to_owned(), about));
                 }
             }
             // Earlier results that may be outdated come first.
-            unsure.sort_by_key(|(id, _)| !known.matches.contains_key(id));
+            unsure.sort_by_key(|(id, ..)| !known.matches.contains_key(id));
             tracing::info!(
                 "{} shows on Crunchyroll are in Sonarr by name, {} have to be compared by episodes",
                 known.matches.len(),
@@ -222,8 +230,8 @@ impl Library {
             );
         }
 
-        for (count, (id, title)) in unsure.iter().enumerate() {
-            let result = self.identities.resolve(id, title).await;
+        for (count, (id, title, about)) in unsure.iter().enumerate() {
+            let result = self.identities.resolve(id, title, about).await;
             // Once the library has changed, a new check has taken over.
             let Some(mut known) = self.current(library) else {
                 return Ok(());

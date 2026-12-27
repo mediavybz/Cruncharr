@@ -68,10 +68,14 @@ impl History {
             if !is_open || show.is_artist() {
                 continue;
             }
+            // The description of the show itself is not always loaded.
+            let film = show.episodes().next().filter(|_| is_film(&show));
+            let about = film.map_or("", |film| &film.description);
             let mut series = index.find(&show.title).cloned();
-            if series.is_none() && !index.candidates(&show.title).is_empty() {
+            if series.is_none() && !index.candidates_with(&show.title, about).is_empty() {
                 // One show that cannot be checked must not keep the others from being linked.
-                match self.identities.resolve(&show.id, &show.title).await {
+                let resolved = self.identities.resolve(&show.id, &show.title, about);
+                match resolved.await {
                     Ok(resolved) => series = resolved,
                     Err(failure) => {
                         unverified += 1;
@@ -190,14 +194,13 @@ impl History {
         }
 
         let guess = async {
-            let title = &episode.series_title;
             let series = match chosen_series {
                 Some(id) => {
                     let library = self.sonarr.series().await?;
                     let mut library = library.iter();
                     library.find(|series| Some(series.id) == id).cloned()
                 }
-                None => self.identities.resolve(show_id, title).await?,
+                None => self.identities.resolve_show_of(episode).await?,
             };
             let Some(series) = series else {
                 return Ok((None, None));

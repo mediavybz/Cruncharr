@@ -132,6 +132,33 @@ fn similar_names_only_suggest_a_series() {
 }
 
 #[test]
+fn a_description_suggests_the_shows_that_it_names() {
+    let library = [
+        series(894, "Deadman Wonderland"),
+        series(492, "Monster"),
+        with_alternate(66, "Love Live! Nijigasaki", "SPY×FAMILY & Friends"),
+        series(580, "Blade (2011)"),
+        series(3, "Red"),
+    ];
+    let index = TitleIndex::new(&library);
+    let named = |text| ids(index.candidates_with("The Red Knife Wielder", text));
+    assert_eq!(
+        named("Before he was an inmate at Deadman Wonderland, Senji met a monster."),
+        [894, 492]
+    );
+    assert_eq!(named("He draws his blade."), [580]);
+    assert_eq!(named("Red wonderland, dead man, monsters"), [0; 0]);
+}
+
+#[test]
+fn a_show_with_a_short_name_is_suggested_for_its_film() {
+    let library = [series(55, "BEM"), series(7, "K")];
+    let index = TitleIndex::new(&library);
+    assert_eq!(ids(index.candidates("BEM: Become Human")), [55]);
+    assert_eq!(ids(index.candidates("K: Missing Kings")), [0; 0]);
+}
+
+#[test]
 fn a_year_marks_an_edition_of_the_same_title() {
     assert!(is_edition_of("Witchblade", &series(1, "Witchblade (2006)")));
     assert!(!is_edition_of("Witchblade", &series(1, "Witchblade")));
@@ -239,6 +266,22 @@ fn films_are_found_although_their_titles_are_translated_differently() {
     ] {
         let found = find_film(film, 0, show, &specials).map(|special| special.id);
         assert_eq!(found, Some(expected), "{film}");
+    }
+}
+
+#[test]
+fn the_language_in_a_title_does_not_make_another_film() {
+    let specials = [
+        special(1, "Compilation: Air Communication", 123),
+        special(2, "Movie I: The King of Eden", 82),
+        special(3, "Movie II: Paradise Lost", 92),
+    ];
+    for (film, expected) in [
+        ("King of Eden (English Dub)", 2),
+        ("Paradise Lost (Sub)", 3),
+    ] {
+        let found = find_film(film, 0, "Eden of the East", &specials);
+        assert_eq!(found.map(|special| special.id), Some(expected), "{film}");
     }
 }
 

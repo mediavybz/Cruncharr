@@ -18,7 +18,7 @@ use super::model::{Episode, Season, Series};
 use crate::catalog;
 use crate::crunchyroll::numbering;
 use crate::sonarr;
-use crate::sonarr::titles::{find_film, normalize};
+use crate::sonarr::titles::{find_film, normalize, without_dub};
 
 /// Titles and descriptions this similar belong to the same episode.
 const SAME: f64 = 0.8;
@@ -41,7 +41,8 @@ fn is_special_season(season: &Season) -> bool {
 
 /// True for a show that is one video, however many dubs of it are listed.
 pub fn is_film(series: &Series) -> bool {
-    let mut titles = series.episodes().map(|episode| normalize(&episode.title));
+    let title = |episode: &Episode| normalize(without_dub(&episode.title));
+    let mut titles = series.episodes().map(title);
     match titles.next() {
         Some(first) => !first.is_empty() && titles.all(|title| title == first),
         None => false,

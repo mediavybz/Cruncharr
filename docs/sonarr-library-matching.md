@@ -86,6 +86,16 @@ running times must be close. TVDB lists short companion clips under a film's
 name ("The Dark Hero - Theater Manners", 2 minutes), and the running-time check
 keeps those out. When two specials are equally close, the film stays unmatched.
 
+Some film titles do not mention their show. "The Red Knife Wielder" is a special of
+Deadman Wonderland (S00E01, "Wielder of the Red Knife"). Cruncharr then also checks
+the series that the film's description names. A name in a description proves nothing:
+the series must have a special for the film, as above. Another listing of the same
+film for a dub, such as "Paradise Lost (English Dub)", counts as the same film.
+
+If no series is found, Cruncharr asks when you add the film, and you can choose any
+series in Sonarr. An unattended download fails with a reason instead; choose the
+series in **History** and try it again.
+
 The film is then downloaded as a normal Crunchyroll item and imported as that
 special. If TVDB has no special for the film yet, the request status says so. The
 file stays in the download folder, and the import is retried until TVDB adds the

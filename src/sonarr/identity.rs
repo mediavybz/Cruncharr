@@ -37,9 +37,37 @@ impl Identities {
         }
     }
 
+    /// The series that an episode or film belongs to, as `resolve` finds it.
+    pub async fn resolve_show_of(
+        &self,
+        episode: &catalog::Episode,
+    ) -> Result<Option<Series>, Failure> {
+        let show_id = episode.series_id.as_deref().unwrap_or_default();
+        let title = &episode.series_title;
+        let by_title = self.resolve(show_id, title, "").await?;
+        if by_title.is_some() || show_id.is_empty() {
+            return Ok(by_title);
+        }
+        // A request often comes without the description.
+        let known = episode.description.clone();
+        let description = match known.filter(|text| !text.trim().is_empty()) {
+            None => self.catalog.episode(&episode.id, None).await?.description,
+            known => known,
+        };
+        self.resolve(show_id, title, &description.unwrap_or_default())
+            .await
+    }
+
     /// The series, or nothing if it is not in Sonarr or cannot be told from another one. An error
     /// means that it is not known yet.
-    pub async fn resolve(&self, show_id: &str, title: &str) -> Result<Option<Series>, Failure> {
+    ///
+    /// The name of a film may not tell which show it belongs to. `description` often does.
+    pub async fn resolve(
+        &self,
+        show_id: &str,
+        title: &str,
+        description: &str,
+    ) -> Result<Option<Series>, Failure> {
         let library = self.sonarr.series().await?;
         let index = TitleIndex::new(&library);
         if let Some(series) = index
@@ -48,7 +76,8 @@ impl Identities {
         {
             return Ok(Some(series.clone()));
         }
-        let mut candidates = index.candidates(title);
+        let by_title = index.candidates(title);
+        let mut candidates = index.candidates_with(title, description);
         if candidates.is_empty() || show_id.is_empty() {
             return Ok(None);
         }
@@ -81,7 +110,17 @@ impl Identities {
                         Some(known) => known,
                         None => episodes.insert(self.catalog.series_episodes(show_id).await?),
                     };
-                    let is_same = self.compare(title, provider, series).await?;
+                    let Some(is_same) = self.compare(title, provider, series).await? else {
+                        // Any show can be mentioned, so a mention alone does not have to wait.
+                        if by_title.iter().all(|other| other.id != series.id) {
+                            continue;
+                        }
+                        return Err(Failure::new(format!(
+                            "Sonarr has no episodes yet for '{}', so the identity of '{title}' \
+                             cannot be verified yet.",
+                            series.title
+                        )));
+                    };
                     compared.insert(pair, (Instant::now(), is_same));
                     is_same
                 }
@@ -99,12 +138,13 @@ impl Identities {
         Ok(only)
     }
 
+    /// Nothing if Sonarr does not know the episodes of the series yet.
     async fn compare(
         &self,
         title: &str,
         provider: &[catalog::Episode],
         series: &Series,
-    ) -> Result<bool, Failure> {
+    ) -> Result<Option<bool>, Failure> {
         if provider.is_empty() {
             return Err(Failure::new(format!(
                 "Crunchyroll lists no episodes for '{title}', so its Sonarr identity cannot be \
@@ -113,25 +153,22 @@ impl Identities {
         }
         let sonarr = self.sonarr.episodes(series.id, Age::Names).await?;
         if sonarr.is_empty() {
-            return Err(Failure::new(format!(
-                "Sonarr has no episodes yet for '{}', so the identity of '{title}' cannot be \
-                 verified yet.",
-                series.title
-            )));
+            return Ok(None);
         }
-        Ok(titles::episodes_agree(
+        let agree = titles::episodes_agree(
             provider.iter().map(|episode| episode.title.as_str()),
             sonarr.iter().map(|episode| episode.title.as_str()),
-        ) || is_film_of(series, provider, &sonarr))
+        );
+        Ok(Some(agree || is_film_of(series, provider, &sonarr)))
     }
 }
 
 /// A film has only one title to compare. It belongs to a show that has it as a special.
 fn is_film_of(series: &Series, provider: &[catalog::Episode], sonarr: &[Episode]) -> bool {
-    let name = titles::normalize(&provider[0].title);
-    let is_one_video = provider
-        .iter()
-        .all(|episode| titles::normalize(&episode.title) == name);
+    let name_of =
+        |episode: &catalog::Episode| titles::normalize(titles::without_dub(&episode.title));
+    let name = name_of(&provider[0]);
+    let is_one_video = provider.iter().all(|episode| name_of(episode) == name);
     let longest = provider.iter().map(|episode| episode.duration_ms).max();
     let minutes = longest.unwrap_or_default() / 60_000;
     !name.is_empty()

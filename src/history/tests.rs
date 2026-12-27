@@ -513,6 +513,36 @@ async fn shows_are_linked_by_any_of_their_titles() {
 }
 
 #[tokio::test]
+async fn a_film_is_linked_to_the_show_that_its_description_names() {
+    let title = "The Red Knife Wielder";
+    let film = Show::new("FILM", title, vec![season("S1", 0, &[("E1", title)])]);
+    let crunchyroll = FakeCrunchyroll::new(vec![film]);
+    let service = StandIn::new(move |request| match request.path.as_str() {
+        "/api/v3/series" => Answer::ok(r#"[{"id":894,"tvdbId":1,"title":"Deadman Wonderland"}]"#),
+        "/api/v3/episode" => Answer::ok(
+            r#"[{"id":7,"seasonNumber":0,"episodeNumber":1,"title":"Wielder of the Red Knife"}]"#,
+        ),
+        path if path.starts_with("/api/v3/") => Answer::ok("[]"),
+        _ => crunchyroll.answer(request),
+    });
+    let history = service.history_with(service.sonarr(), service.catalog());
+    let episode = catalog::Episode {
+        series_id: Some("FILM".into()),
+        series_title: title.into(),
+        title: title.into(),
+        description: Some("He was no inmate at Deadman Wonderland yet.".into()),
+        ..episode("E1")
+    };
+    history.update(&[episode]).unwrap();
+    history.link_shows(false).await.unwrap();
+    history.link_episodes("FILM", false).await.unwrap();
+    let show = history.show("FILM").unwrap().unwrap();
+    assert_eq!(show.sonarr_id, Some(894));
+    let special = show.episodes().next().unwrap();
+    assert_eq!(special.sonarr_id, Some(7));
+}
+
+#[tokio::test]
 async fn known_links_are_only_renewed_on_request() {
     let series = json!([{"id": 100, "title": "Another", "tvdbId": 2, "titleSlug": "new"},
                         {"id": 7, "title": "Attack on Titan", "tvdbId": 3}]);

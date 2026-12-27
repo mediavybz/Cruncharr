@@ -129,6 +129,8 @@ pub struct Candidate {
 pub enum Refused {
     /// Several series could be meant, so the user has to choose.
     Ambiguous(Vec<Candidate>),
+    /// No series has this name. A film may be a special of a show that only the user can tell.
+    Unknown,
     Failed(String),
 }
 
@@ -145,6 +147,10 @@ impl fmt::Display for Refused {
                 let titles: Vec<_> = candidates.iter().map(|c| c.title.as_str()).collect();
                 write!(f, "several series could be meant: {}", titles.join(", "))
             }
+            Self::Unknown => f.write_str(
+                "Sonarr has no series with this name. Choose the right one in History, or when you \
+                 add the episode again.",
+            ),
             Self::Failed(reason) => f.write_str(reason),
         }
     }
@@ -155,6 +161,8 @@ impl fmt::Display for Refused {
 pub struct Prepared {
     pub status: String,
     pub is_in_sonarr: bool,
+    /// Sonarr has the show, but no episode that is this one.
+    pub lacks_match: bool,
 }
 
 pub struct Requests {
@@ -260,29 +268,11 @@ impl Requests {
                     .into(),
             );
         }
-        let is_missing = |text: &str| text.trim().is_empty();
-        if is_missing(episode.series_id.as_deref().unwrap_or_default()) {
-            let found = self.catalog.episode(&episode.id, None).await?;
-            *episode = Episode {
-                series_id: found.series_id,
-                series_title: found.series_title,
-                season_id: found.season_id,
-                season_title: found.season_title,
-                season_number: found.season_number,
-                episode_number: found.episode_number,
-                episode: found.episode,
-                title: found.title,
-                ..std::mem::take(episode)
-            };
-        }
+        self.complete(episode).await?;
         if self.history.is_kept_out_of_sonarr(episode)? {
             return Err("History says that this series is not in Sonarr.".into());
         }
         let series_id = episode.series_id.clone().unwrap_or_default();
-        if is_missing(&series_id) || is_missing(&episode.series_title) {
-            return Err("Crunchyroll does not say which series this episode belongs to.".into());
-        }
-
         let server = self.server();
         let mut requests = self.requests.lock().await;
         let requests = self.load(&mut requests)?;
@@ -297,11 +287,10 @@ impl Requests {
             |known| requests[known].clone(),
         );
 
-        let title = &episode.series_title;
         let show = self.history.show(&series_id)?;
         let show = show.filter(|show| show.sonarr_is_chosen);
         let tvdb_id = tvdb_id.or(show.and_then(|show| show.tvdb_id));
-        let series = self.find_or_add(&request, title, tvdb_id).await?;
+        let series = self.find_or_add(&request, episode, tvdb_id).await?;
         if premium && settings.sonarr.unmonitor_premium_requests {
             self.sonarr.set_series_monitored(series.id, false).await?;
         }
@@ -309,7 +298,7 @@ impl Requests {
         request.needs_episode_match |= request.sonarr_series_id != series.id;
         request.sonarr_series_id = series.id;
         request.tvdb_id = series.tvdb_id;
-        request.title = title.clone();
+        request.title = episode.series_title.clone();
         request.count_files(&series);
         request.last_error = None;
         request.retry_soon();
@@ -347,25 +336,62 @@ impl Requests {
             }
             .into();
         }
-        let status = request.status.clone();
-        self.file.write(requests)?;
-        Ok(Prepared {
-            status,
+        let prepared = Prepared {
+            status: request.status.clone(),
             is_in_sonarr,
-        })
+            lacks_match: self.lacks_match(request, &episode.id)?,
+        };
+        self.file.write(requests)?;
+        Ok(prepared)
+    }
+
+    /// Looks up the show of an episode that was requested by its id alone.
+    async fn complete(&self, episode: &mut Episode) -> Result<(), String> {
+        let is_missing = |text: &str| text.trim().is_empty();
+        if is_missing(episode.series_id.as_deref().unwrap_or_default()) {
+            let found = self.catalog.episode(&episode.id, None).await?;
+            *episode = Episode {
+                series_id: found.series_id,
+                series_title: found.series_title,
+                season_id: found.season_id,
+                season_title: found.season_title,
+                season_number: found.season_number,
+                episode_number: found.episode_number,
+                episode: found.episode,
+                title: found.title,
+                ..std::mem::take(episode)
+            };
+        }
+        let series_id = episode.series_id.as_deref().unwrap_or_default();
+        match is_missing(series_id) || is_missing(&episode.series_title) {
+            true => Err("Crunchyroll does not say which series this episode belongs to.".into()),
+            false => Ok(()),
+        }
+    }
+
+    /// Lets the show of an episode be downloaded without Sonarr from now on.
+    pub async fn leave_out(&self, episode: &mut Episode) -> Result<(), String> {
+        self.complete(episode).await?;
+        let series_id = episode.series_id.as_deref().unwrap_or_default();
+        // The choice is kept in History.
+        if self.history.show(series_id)?.is_none() {
+            self.history.refresh(series_id, None).await?;
+        }
+        self.choose_series(series_id, Choice::Nothing).await
     }
 
     async fn find_or_add(
         &self,
         request: &Request,
-        title: &str,
+        episode: &Episode,
         tvdb_id: Option<i32>,
     ) -> Result<Series, Refused> {
+        let title = &episode.series_title;
         let library = self.sonarr.library().await?;
         let wanted = tvdb_id.unwrap_or(request.tvdb_id);
         let is_wanted = |series: &&Series| series.tvdb_id > 0 && series.tvdb_id == wanted;
         let known = match (library.iter().find(is_wanted).cloned(), tvdb_id) {
-            (None, None) => self.identities.resolve(&request.series_id, title).await?,
+            (None, None) => self.identities.resolve_show_of(episode).await?,
             (known, _) => known,
         };
         if let Some(series) = known {
@@ -386,7 +412,7 @@ impl Requests {
             return Ok(self.sonarr.add_series(series.tvdb_id).await?);
         }
         if candidates.is_empty() {
-            return Err("Sonarr has no matching TVDB series. Check the title in Sonarr.".into());
+            return Err(Refused::Unknown);
         }
         let candidates = candidates.into_iter().map(|series| Candidate {
             tvdb_id: series.tvdb_id,
@@ -478,6 +504,16 @@ impl Requests {
         Ok(targets
             .iter()
             .any(|target| Some(target.id) == linked && target.has_file))
+    }
+
+    /// Nothing is lacking as long as it was not looked for.
+    fn lacks_match(&self, request: &Request, episode_id: &str) -> Result<bool, String> {
+        if request.needs_episode_match {
+            return Ok(false);
+        }
+        let show = self.history.show(&request.series_id)?;
+        let mut episodes = show.iter().flat_map(history::Series::episodes);
+        Ok(episodes.any(|episode| episode.id == episode_id && episode.sonarr_id.is_none()))
     }
 
     async fn match_episodes(&self, request: &mut Request) -> Result<(), String> {
@@ -797,7 +833,8 @@ impl Requests {
         Err(match is_film {
             true => {
                 "TVDB does not list this film as a special of the Sonarr series yet. The file \
-                 stays in the download folder and is imported once TVDB adds it."
+                 stays in the download folder and is imported once TVDB adds it, or once you \
+                 choose a special in History."
             }
             false => "Waiting for a confirmed Sonarr episode match before importing.",
         }

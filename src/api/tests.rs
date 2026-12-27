@@ -141,6 +141,24 @@ async fn sonarr_has_to_know_the_show_before_a_download() {
 }
 
 #[tokio::test]
+async fn the_user_is_asked_if_sonarr_does_not_know_the_show() {
+    let fixture = fixture(true).await;
+    fixture.uses_sonarr(|sonarr| sonarr.auto_add_series = true);
+    fixture.sonarr.state().found.clear();
+    let mut wanted = json!({"episodeId": "GEPISODE1"});
+    let (status, question) = fixture.post("/api/v1/queue", wanted.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(question["candidates"], json!([]));
+    assert!(question["seriesTitle"].is_string());
+    assert!(fixture.state.queue.view().items.is_empty());
+
+    wanted["withoutSonarr"] = json!(true);
+    let (_, answer) = fixture.post("/api/v1/queue", wanted).await;
+    assert_eq!(answer["message"], "Added to queue");
+    assert!(fixture.sonarr.state().writes.is_empty());
+}
+
+#[tokio::test]
 async fn a_file_in_sonarr_is_only_replaced_if_the_user_wants_that() {
     for replaces in [false, true] {
         let fixture = fixture(true).await;

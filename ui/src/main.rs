@@ -6,6 +6,7 @@ mod app;
 mod browse;
 mod browser;
 mod calendar;
+mod candidates;
 mod catalog;
 mod dates;
 mod dialogs;

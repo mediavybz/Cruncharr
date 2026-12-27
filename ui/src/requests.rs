@@ -10,26 +10,39 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::app::{use_app, App};
+use crate::candidates::{self, Candidate, CandidateList, SonarrSeries};
 use crate::dialogs::{Dialog, Frame};
+use crate::icons;
+use crate::widgets::{loading, Empty};
 use crate::{format, http, library};
 
 /// The TVDB number the user chose for a show on Crunchyroll, for as long as the page is open.
-pub type SonarrChoices = HashMap<String, i64>;
+pub type SonarrChoices = HashMap<String, i32>;
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Candidate {
-    #[serde(default)]
-    title: String,
-    year: Option<i32>,
-    tvdb_id: i64,
+#[derive(Debug, Clone, Copy)]
+enum Chosen {
+    /// The TVDB number of a series.
+    Series(i32),
+    WithoutSonarr,
 }
 
 /// The question which series is meant. Closing the dialog drops it, which answers "none".
 #[derive(Clone)]
 pub struct Choice {
-    candidates: Vec<Candidate>,
-    answer: Rc<RefCell<Option<oneshot::Sender<i64>>>>,
+    /// The name on Crunchyroll.
+    title: String,
+    /// What the server suggests. It may be that no name in Sonarr is similar.
+    suggested: Vec<SonarrSeries>,
+    answer: Rc<RefCell<Option<oneshot::Sender<Chosen>>>>,
+}
+
+impl Choice {
+    fn answer(&self, app: App, chosen: Chosen) {
+        if let Some(answer) = self.answer.take() {
+            let _ = answer.send(chosen);
+        }
+        app.close_dialog();
+    }
 }
 
 impl PartialEq for Choice {
@@ -48,17 +61,18 @@ pub struct Admission {
 pub async fn submit(mut app: App, mut wanted: Value) -> Result<Admission, String> {
     let mut answer = http::post("/api/v1/queue", wanted.clone()).await;
     if let Err(failure) = &answer {
-        let candidates =
-            Vec::<Candidate>::deserialize(&failure.body["candidates"]).unwrap_or_default();
-        if failure.status == 409 && !candidates.is_empty() {
-            let series = failure.body["seriesId"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned();
-            let chosen = choose(app, &series, candidates).await;
-            let chosen = chosen.ok_or("Request cancelled. No episodes were queued or searched.")?;
-            app.sonarr_choices.write().insert(series, chosen);
-            wanted["sonarrTvdbId"] = json!(chosen);
+        let suggested = Vec::<SonarrSeries>::deserialize(&failure.body["candidates"]);
+        if let (409, Ok(suggested)) = (failure.status, suggested) {
+            let text = |name: &str| failure.body[name].as_str().unwrap_or_default().to_owned();
+            let series = text("seriesId");
+            let chosen = choose(app, &series, text("seriesTitle"), suggested).await;
+            match chosen.ok_or("Request cancelled. No episodes were queued or searched.")? {
+                Chosen::Series(tvdb_id) => {
+                    app.sonarr_choices.write().insert(series, tvdb_id);
+                    wanted["sonarrTvdbId"] = json!(tvdb_id);
+                }
+                Chosen::WithoutSonarr => wanted["withoutSonarr"] = json!(true),
+            }
             answer = http::post("/api/v1/queue", wanted).await;
         }
     }
@@ -77,19 +91,21 @@ pub async fn submit(mut app: App, mut wanted: Value) -> Result<Admission, String
     })
 }
 
-async fn choose(mut app: App, series: &str, candidates: Vec<Candidate>) -> Option<i64> {
+async fn choose(
+    mut app: App,
+    series: &str,
+    title: String,
+    suggested: Vec<SonarrSeries>,
+) -> Option<Chosen> {
     let known = app.sonarr_choices.peek().get(series).copied();
-    if known.is_some_and(|known| {
-        candidates
-            .iter()
-            .any(|candidate| candidate.tvdb_id == known)
-    }) {
-        return known;
+    if let Some(known) = known.filter(|known| suggested.iter().any(|one| one.tvdb_id == *known)) {
+        return Some(Chosen::Series(known));
     }
     let (sender, answer) = oneshot::channel();
     let answer_box = Rc::new(RefCell::new(Some(sender)));
     app.dialog.set(Some(Dialog::Choice(Choice {
-        candidates,
+        title,
+        suggested,
         answer: answer_box,
     })));
     answer.await.ok()
@@ -172,45 +188,67 @@ pub fn action_name(app: App) -> &'static str {
     }
 }
 
+/// The suggested series first, then all others that Sonarr has.
+fn series_to_choose(choice: &Choice, library: &[SonarrSeries]) -> Vec<Candidate> {
+    let is_suggested = |series: &&SonarrSeries| {
+        let mut suggested = choice.suggested.iter();
+        suggested.any(|one| one.tvdb_id == series.tvdb_id)
+    };
+    let as_candidate = |series: &SonarrSeries| series.as_candidate(series.tvdb_id);
+    let others = library.iter().filter(|series| !is_suggested(series));
+    let mut others: Vec<_> = others.map(as_candidate).collect();
+    candidates::sort_by_likeness(&mut others, &choice.title);
+    let mut all: Vec<_> = choice.suggested.iter().map(as_candidate).collect();
+    all.extend(others);
+    all
+}
+
 #[component]
 pub fn ChoiceDialog(choice: Choice) -> Element {
     let app = use_app();
+    let library = use_resource(candidates::load_series);
     let footer = rsx! {
         button { class: "header-btn", onclick: move |_| app.close_dialog(), "Cancel" }
+        if app.account.read().can_download() {
+            button {
+                class: "header-btn",
+                title: "Cruncharr then leaves Sonarr out of it. You can change that in History",
+                onclick: {
+                    let choice = choice.clone();
+                    move |_| choice.answer(app, Chosen::WithoutSonarr)
+                },
+                "Download without Sonarr"
+            }
+        }
+    };
+    let list = match &*library.read() {
+        None => loading("Loading from Sonarr..."),
+        Some(Err(failure)) if choice.suggested.is_empty() => rsx! {
+            Empty { symbol: icons::ERROR, title: "Sonarr did not answer", detail: failure.to_string() }
+        },
+        Some(library) => rsx! {
+            CandidateList {
+                candidates: series_to_choose(&choice, library.as_deref().unwrap_or_default()),
+                kind: "series",
+                onchoose: {
+                    let choice = choice.clone();
+                    move |tvdb_id| choice.answer(app, Chosen::Series(tvdb_id))
+                },
+            }
+        },
     };
     rsx! {
-        Frame { title: "Choose the matching series", footer,
+        Frame { title: "Which series in Sonarr is this?", footer,
             p { class: "hint",
-                "Confirm the series Sonarr should use. Similar titles can refer to different editions."
-            }
-            div { class: "row-list",
-                for candidate in choice.candidates.clone() {
-                    div { key: "{candidate.tvdb_id}", class: "row-item",
-                        div { class: "row-text",
-                            div { class: "row-title",
-                                "{candidate.title}"
-                                if let Some(year) = candidate.year.filter(|year| *year > 0) {
-                                    " ({year})"
-                                }
-                            }
-                            div { class: "hint", "TVDB {candidate.tvdb_id}" }
-                        }
-                        button {
-                            class: "header-btn",
-                            onclick: {
-                                let answer = choice.answer.clone();
-                                move |_| {
-                                    if let Some(answer) = answer.take() {
-                                        let _ = answer.send(candidate.tvdb_id);
-                                    }
-                                    app.close_dialog();
-                                }
-                            },
-                            "Use this series"
-                        }
-                    }
+                if choice.suggested.is_empty() {
+                    "Sonarr has no series called \"{choice.title}\". Films and OVAs are often specials \
+                     of their show, so choose the show they belong to."
+                } else {
+                    "Several series could be \"{choice.title}\". Similar titles can refer to \
+                     different editions."
                 }
             }
+            {list}
         }
     }
 }
@@ -218,6 +256,30 @@ pub fn ChoiceDialog(choice: Choice) -> Element {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggested_series_come_first_and_only_once() {
+        let series = |tvdb_id: i32, title: &str| -> SonarrSeries {
+            serde_json::from_value(json!({"id": 1, "tvdbId": tvdb_id, "title": title})).unwrap()
+        };
+        let mut choice = Choice {
+            title: "Black Butler: Book of the Atlantic".into(),
+            suggested: vec![series(30, "Atlantis")],
+            answer: Rc::default(),
+        };
+        let library = [
+            series(10, "Aria"),
+            series(20, "Black Butler"),
+            series(30, "Atlantis"),
+        ];
+        let ids = |choice: &Choice| -> Vec<_> {
+            let all = series_to_choose(choice, &library);
+            all.iter().map(|candidate| candidate.id).collect()
+        };
+        assert_eq!(ids(&choice), [30, 20, 10]);
+        choice.suggested.clear();
+        assert_eq!(ids(&choice), [20, 10, 30]);
+    }
 
     #[test]
     fn labels_that_are_no_number_are_sent_as_text() {

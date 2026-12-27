@@ -5,7 +5,7 @@ With Sonarr enabled, requesting an episode chooses a source using your Crunchyro
 - **Premium:** Cruncharr registers the series in Sonarr, then uses its own download queue. New series start unmonitored and no Sonarr search is sent. Episodes already present in Sonarr are skipped unless Replace Existing Files is enabled. Completed, muxed files are submitted to Sonarr for import.
 - **Signed out or without Premium:** Cruncharr registers the series and asks Sonarr to monitor and search the selected missing episodes. Sonarr uses its own indexers, download clients and quality profile. Nothing enters Cruncharr's download queue.
 
-Viewing a show does not add it. The download/request button submits the selected episodes; requesting a season submits that season. Cruncharr checks current Sonarr files before searching, and suppresses repeated requests for the same episodes for 30 minutes. If multiple editions match, select the intended TVDB series in the dialog. The selection is saved with the series link.
+Viewing a show does not add it. The download/request button submits the selected episodes; requesting a season submits that season. Cruncharr checks current Sonarr files before searching, and suppresses repeated requests for the same episodes for 30 minutes. If multiple editions match, or if Sonarr has no series with that name, select the intended series in the dialog. The selection is saved with the series link. Films and OVAs that Crunchyroll lists on their own are often specials of their show in Sonarr, so choose the show. **Download without Sonarr** leaves the show out of Sonarr from then on; History can change that.
 
 ## Settings
 

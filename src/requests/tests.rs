@@ -236,6 +236,62 @@ async fn the_user_chooses_between_two_editions() {
     assert_eq!(fixture.history.shows().unwrap()[0].tvdb_id, Some(200));
 }
 
+/// Sonarr has the show only under a name that says nothing about it.
+fn with_another_name() -> Fixture {
+    let fixture = fixture();
+    let mut other = series();
+    other["title"] = json!("Unrelated Words");
+    let mut state = fixture.fake.state();
+    state.library.push(other);
+    state.found.clear();
+    drop(state);
+    fixture
+}
+
+#[tokio::test]
+async fn the_user_tells_which_show_it_is_if_no_name_fits() {
+    let fixture = with_another_name();
+    let refused = fixture.prepare("E1", true).await;
+    assert!(matches!(refused, Err(Refused::Unknown)), "{refused:?}");
+
+    let mut wanted = episode("E1");
+    let chosen = fixture.requests.prepare(&mut wanted, true, Some(100)).await;
+    assert!(!chosen.unwrap().lacks_match);
+    let sonarr_id = || fixture.history.show("SHOW").unwrap().unwrap().sonarr_id;
+    assert_eq!(sonarr_id(), Some(42));
+    // The choice also counts for the next episode, and after everything is matched again.
+    fixture.prepare("E2", true).await.unwrap();
+    fixture.history.link_shows(true).await.unwrap();
+    assert_eq!(sonarr_id(), Some(42));
+}
+
+#[tokio::test]
+async fn it_is_said_if_sonarr_has_the_show_but_not_the_episode() {
+    let fixture = Fixture::with_matched_show().await;
+    let special = json!({"id": "SPECIAL", "title": "Never seen in Sonarr", "episode_number": 9});
+    fixture.crunchyroll.shows().list[0].seasons[0]
+        .episodes
+        .push(special);
+    let requests = fixture.reopened();
+    let lacks_match = async |id| {
+        let prepared = requests.prepare(&mut episode(id), true, None).await;
+        prepared.unwrap().lacks_match
+    };
+    fixture.history.refresh("SHOW", None).await.unwrap();
+    assert!(lacks_match("SPECIAL").await);
+    assert!(!lacks_match("E1").await);
+}
+
+#[tokio::test]
+async fn a_show_that_sonarr_does_not_have_can_be_left_out() {
+    let fixture = with_another_name();
+    let mut wanted = episode("E1");
+    fixture.requests.leave_out(&mut wanted).await.unwrap();
+    assert_eq!(wanted.series_id.as_deref(), Some("SHOW"));
+    assert!(fixture.history.is_kept_out_of_sonarr(&wanted).unwrap());
+    assert!(fixture.fake.state().writes.is_empty());
+}
+
 #[tokio::test]
 async fn a_series_is_never_added_twice() {
     // The answer to the first request got lost.

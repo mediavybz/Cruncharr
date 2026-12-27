@@ -10,20 +10,12 @@ use super::load_show;
 use super::shows::{Episode, Show};
 use crate::app::{use_app, App};
 use crate::browser::use_work;
+use crate::candidates::{load_series, sort_by_likeness, Candidate, CandidateList};
 use crate::dates::{self, Form};
 use crate::dialogs::{Dialog, Frame};
 use crate::icons::{self, icon};
 use crate::widgets::{loading, Empty};
 use crate::{format, http, library};
-
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-struct SonarrSeries {
-    id: i32,
-    title: String,
-    year: i32,
-    tvdb_id: i32,
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -129,27 +121,6 @@ pub fn choose_for_episode(mut app: App, show: &Show, season: &str, episode: &Epi
     app.dialog.set(Some(Dialog::Match(of)));
 }
 
-/// One series or episode in Sonarr that can be chosen.
-#[derive(Debug, Clone, PartialEq)]
-struct Candidate {
-    id: i32,
-    name: String,
-    detail: String,
-}
-
-impl From<SonarrSeries> for Candidate {
-    fn from(series: SonarrSeries) -> Self {
-        Self {
-            id: series.id,
-            name: match series.year {
-                1.. => format!("{} ({})", series.title, series.year),
-                _ => series.title,
-            },
-            detail: format!("TVDB {}", series.tvdb_id),
-        }
-    }
-}
-
 impl From<SonarrEpisode> for Candidate {
     fn from(episode: SonarrEpisode) -> Self {
         let aired = episode
@@ -175,32 +146,13 @@ async fn load_candidates(of: &MatchOf) -> Result<Vec<Candidate>, http::Failure> 
             episodes.into_iter().map(Candidate::from).collect()
         }
         None => {
-            let series: Vec<SonarrSeries> = http::get("/api/v1/sonarr/series").await?;
-            series.into_iter().map(Candidate::from).collect()
+            let series = load_series().await?;
+            let series = series.iter().map(|series| series.as_candidate(series.id));
+            series.collect()
         }
     };
-    let wanted = words(&of.name);
-    let shared = |candidate: &Candidate| {
-        let words = words(&candidate.name);
-        words.iter().filter(|word| wanted.contains(word)).count()
-    };
-    // The likely ones first. The rest stays in the order of Sonarr.
-    candidates.sort_by_cached_key(|candidate| std::cmp::Reverse(shared(candidate)));
+    sort_by_likeness(&mut candidates, &of.name);
     Ok(candidates)
-}
-
-/// The words that say something, in small letters.
-fn words(text: &str) -> Vec<String> {
-    let text = text.to_lowercase();
-    let words = text.split(|letter: char| !letter.is_alphanumeric());
-    let words = words.filter(|word| word.chars().count() > 3);
-    words.map(str::to_owned).collect()
-}
-
-fn has_text(candidate: &Candidate, wanted: &str) -> bool {
-    let text = format!("{} {}", candidate.name, candidate.detail).to_lowercase();
-    let wanted = wanted.to_lowercase();
-    wanted.split_whitespace().all(|word| text.contains(word))
 }
 
 async fn save(mut app: App, of: Rc<MatchOf>, wanted: Value) {
@@ -219,11 +171,9 @@ async fn save(mut app: App, of: Rc<MatchOf>, wanted: Value) {
 
 #[component]
 pub fn MatchDialog(of: MatchOf) -> Element {
-    const SHOWN_AT_MOST: usize = 50;
     let mut app = use_app();
     let work = use_work();
     let of = use_hook(|| Rc::new(of));
-    let mut text = use_signal(String::new);
     let candidates = use_resource({
         let of = of.clone();
         move || {
@@ -279,40 +229,15 @@ pub fn MatchDialog(of: MatchOf) -> Element {
         Some(Err(failure)) => rsx! {
             Empty { symbol: icons::ERROR, title: "Sonarr did not answer", detail: failure.to_string() }
         },
-        Some(Ok(candidates)) => {
-            let found = candidates.iter().filter(|one| has_text(one, &text.read()));
-            let found: Vec<_> = found.collect();
-            rsx! {
-                div { class: "row-list",
-                    for candidate in found.iter().take(SHOWN_AT_MOST).copied() {
-                        div { key: "{candidate.id}", class: "row-item",
-                            div { class: "row-text",
-                                div { class: "row-title", "{candidate.name}" }
-                                div { class: "hint", "{candidate.detail}" }
-                            }
-                            if candidate.id.to_string() == of.current {
-                                span { class: "badge badge-done", "Current match" }
-                            }
-                            button {
-                                class: "header-btn",
-                                disabled: work.is_busy(),
-                                onclick: {
-                                    let (choose, id) = (choose.clone(), candidate.id);
-                                    move |_| choose(json!({"id": id}))
-                                },
-                                "Use this {kind}"
-                            }
-                        }
-                    }
-                }
-                if found.is_empty() {
-                    Empty { symbol: icons::SEARCH, title: "Nothing found in Sonarr" }
-                }
-                if found.len() > SHOWN_AT_MOST {
-                    p { class: "hint", "{found.len() - SHOWN_AT_MOST} more. Type to find them." }
-                }
+        Some(Ok(candidates)) => rsx! {
+            CandidateList {
+                candidates: candidates.clone(),
+                kind,
+                current: of.current.parse::<i32>().ok(),
+                is_busy: work.is_busy(),
+                onchoose: move |id| choose(json!({"id": id})),
             }
-        }
+        },
     };
     rsx! {
         Frame { title: "Sonarr match: {of.name}", footer,
@@ -321,16 +246,6 @@ pub fn MatchDialog(of: MatchOf) -> Element {
                     "You said that this {kind} is not in Sonarr. "
                 }
                 "Your choice stays when everything is matched again."
-            }
-            div { class: "search-field match-search",
-                {icon(icons::SEARCH)}
-                input {
-                    r#type: "text",
-                    placeholder: "Search Sonarr...",
-                    "aria-label": "Search Sonarr",
-                    value: "{text}",
-                    oninput: move |event| text.set(event.value()),
-                }
             }
             {list}
         }
@@ -342,19 +257,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_candidate_is_found_by_any_of_its_words() {
+    fn an_episode_is_named_by_its_number_and_title() {
         let episode: SonarrEpisode = serde_json::from_value(json!({
             "id": 7, "title": "The Last Journey", "seasonNumber": 2, "episodeNumber": 5,
         }))
         .unwrap();
         assert_eq!(episode.name(), "S02E05 · The Last Journey");
-        let candidate = Candidate {
-            id: episode.id,
-            name: episode.name(),
-            detail: "File in Sonarr".into(),
-        };
-        assert!(has_text(&candidate, "") && has_text(&candidate, "journey s02"));
-        assert!(!has_text(&candidate, "journey s03"));
-        assert_eq!(words("The Last Journey, 2"), ["last", "journey"]);
     }
 }

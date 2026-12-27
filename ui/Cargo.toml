@@ -1,0 +1,27 @@
+[package]
+name = "cruncharr-ui"
+version = "2.0.0-beta"
+edition = "2021"
+description = "The web page of Cruncharr."
+license = "MIT"
+publish = false
+
+[dependencies]
+dioxus = { version = "=0.7.10", default-features = false, features = ["minimal", "mounted", "web"] }
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+gloo-net = { version = "0.6", default-features = false, features = ["http", "json", "eventsource"] }
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+unicode-normalization = "0.1"
+urlencoding = "2"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "Blob", "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventTarget",
+    "HtmlAnchorElement", "HtmlElement", "HtmlInputElement", "KeyboardEvent", "Location",
+    "MediaQueryList", "MessageEvent", "Node", "ScrollBehavior", "ScrollIntoViewOptions",
+    "ScrollLogicalPosition", "Selection", "Storage", "Url", "Window",
+] }

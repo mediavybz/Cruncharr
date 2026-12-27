@@ -16,6 +16,7 @@ pub use answers::{Release, ReleaseDetails, SeasonDetail};
 pub use catalog::{Catalog, TextLanguage};
 pub use clients::DeviceClient;
 pub use listing::{select, Episodes, Listing, Selection};
+pub use search::id_from_link;
 pub use session::{Account, Profile, Session};
 
 use crate::http::outside;

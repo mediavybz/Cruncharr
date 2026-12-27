@@ -302,6 +302,7 @@ pub struct ReleaseDetails {
     pub sequence_number: f64,
     pub audio_locale: String,
     pub is_premium_only: bool,
+    pub is_clip: bool,
     pub versions: Vec<Version>,
     pub episode_air_date: Option<DateTime<Utc>>,
     pub premium_available_date: Option<DateTime<Utc>>,

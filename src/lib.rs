@@ -19,6 +19,7 @@ pub mod moment;
 pub mod notifications;
 pub mod queue;
 pub mod requests;
+pub mod scheduler;
 pub mod sonarr;
 #[cfg(test)]
 mod test_support;

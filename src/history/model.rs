@@ -353,11 +353,26 @@ impl Episode {
     /// Whether a downloaded episode lacks a language that is wanted.
     pub fn is_incomplete(&self, wanted: &Overrides) -> bool {
         let lacks = |wanted: &[String], downloaded: &[String]| {
-            wanted.iter().any(|locale| !has(downloaded, locale))
+            wanted
+                .iter()
+                .any(|locale| !has_language(downloaded, locale))
         };
         self.was_downloaded
             && (lacks(&wanted.dubs, &self.downloaded_dubs)
                 || lacks(&wanted.subs, &self.downloaded_subs))
+    }
+
+    /// Whether a downloaded episode lacks a wanted language that Crunchyroll has by now.
+    pub fn lacks_available(&self, wanted: &Overrides) -> bool {
+        let of = |wanted: &[String], available: &[String]| {
+            let is_available = |locale: &&String| has_language(available, locale);
+            wanted.iter().filter(is_available).cloned().collect()
+        };
+        self.is_incomplete(&Overrides {
+            dubs: of(&wanted.dubs, &self.available_dubs),
+            subs: of(&wanted.subs, &self.available_subs),
+            ..Overrides::default()
+        })
     }
 }
 
@@ -366,7 +381,7 @@ fn without_mark(locale: &str) -> &str {
 }
 
 /// Whether a language is in the list, with or without its audio description.
-fn has(locales: &[String], wanted: &str) -> bool {
+pub fn has_language(locales: &[String], wanted: &str) -> bool {
     let wanted = without_mark(wanted);
     let same = |locale: &String| without_mark(locale).eq_ignore_ascii_case(wanted);
     locales.iter().any(same)

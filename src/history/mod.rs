@@ -21,7 +21,7 @@ use crate::sonarr::{Age, Identities, Sonarr};
 use file::ListFile;
 pub use links::{CurrentFiles, SeriesMatches};
 pub use matching::is_film;
-pub use model::{Download, Episode, Overrides, Season, Series};
+pub use model::{has_language, Download, Episode, Overrides, Season, Series};
 
 pub struct History {
     config: Arc<ConfigStore>,

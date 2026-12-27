@@ -117,6 +117,9 @@ impl StandIn {
                 config.proxy.all_traffic = true;
                 config.proxy.host = Some("127.0.0.1".into());
                 config.proxy.port = port.into();
+                // The usual place is outside of this folder.
+                let queue = dir.path().join("queue.json");
+                config.queue.queue_file_path = queue.to_string_lossy().into();
                 Ok(())
             })
             .unwrap();

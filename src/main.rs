@@ -17,6 +17,7 @@ use cruncharr::logs::LogStore;
 use cruncharr::notifications::Notifier;
 use cruncharr::queue::Queue;
 use cruncharr::requests::{Holds, Requests};
+use cruncharr::scheduler::{Scheduler, Services};
 use cruncharr::sonarr::{Identities, Library, Sonarr};
 use cruncharr::updates::{Updates, CURRENT_VERSION};
 use cruncharr::webhook::WebhookSender;
@@ -108,6 +109,15 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
     ));
     let holds = Holds::new(config.clone(), sonarr.clone(), history.clone());
     let updates = Arc::new(Updates::default());
+    let scheduler = Arc::new(Scheduler::open(Services {
+        config: config.clone(),
+        session: session.clone(),
+        catalog: catalog.clone(),
+        history: history.clone(),
+        queue: queue.clone(),
+        requests: requests.clone(),
+        notifier: notifier.clone(),
+    }));
 
     let state = AppState {
         logs,
@@ -132,6 +142,7 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
         sonarr,
         requests: requests.clone(),
         queue: queue.clone(),
+        scheduler: scheduler.clone(),
         workload,
         updates: updates.clone(),
         catalog,
@@ -148,7 +159,11 @@ async fn run(logs: LogStore) -> Result<(), Box<dyn std::error::Error>> {
     let legacy = LegacyApp::from_env();
     if legacy.is_none() {
         tokio::spawn(async move { updates.keep_checking(config, notifier).await });
-        tokio::spawn(async move { session.start().await });
+        tokio::spawn(async move {
+            // The first check needs to know who is signed in.
+            session.start().await;
+            scheduler.keep_up().await;
+        });
         tokio::spawn(queue.clone().run());
         tokio::spawn(keep_sonarr_informed(queue, holds, requests));
     }

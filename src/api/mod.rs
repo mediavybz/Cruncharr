@@ -12,6 +12,7 @@ mod languages;
 mod legacy;
 mod media;
 mod queue;
+mod scheduler;
 mod series;
 mod settings;
 mod sonarr;
@@ -40,6 +41,7 @@ use crate::language_prefs::LanguagePrefs;
 use crate::logs::LogStore;
 use crate::queue::Queue;
 use crate::requests::Requests;
+use crate::scheduler::Scheduler;
 use crate::sonarr::{Library, Sonarr};
 use crate::updates::Updates;
 use crate::webhook::WebhookSender;
@@ -62,6 +64,7 @@ pub struct AppState {
     pub library: Arc<Library>,
     pub requests: Arc<Requests>,
     pub queue: Arc<Queue>,
+    pub scheduler: Arc<Scheduler>,
     pub workload: Arc<Workload>,
     pub updates: Arc<Updates>,
 }
@@ -88,6 +91,7 @@ pub fn router(state: AppState, guards: Guards, legacy: Option<LegacyApp>) -> Rou
         .merge(history::routes())
         .merge(sonarr::routes())
         .merge(queue::routes())
+        .merge(scheduler::routes())
         .merge(health::routes())
         .merge(settings::routes())
         .merge(languages::routes())

@@ -17,6 +17,8 @@ pub struct Shows {
     /// Requests for a path that ends like this fail.
     pub broken: Vec<String>,
     pub has_premium: bool,
+    /// What was added lately, as Crunchyroll answers.
+    pub releases: Vec<Value>,
 }
 
 pub struct Show {
@@ -138,7 +140,7 @@ impl FakeCrunchyroll {
             ["discover", "browse"] if request.query["type"] == "series" => {
                 shows.list.iter().map(entry).collect()
             }
-            ["discover", "browse"] => Vec::new(),
+            ["discover", "browse"] if request.query["start"] == "0" => shows.releases.clone(),
             _ => Vec::new(),
         };
         if found.is_empty() && path.starts_with("cms/") {

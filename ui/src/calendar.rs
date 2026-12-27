@@ -211,13 +211,25 @@ pub fn Calendar() -> Element {
         Some(Ok(week)) if week.days.is_empty() => rsx! {
             Empty { symbol: icons::CALENDAR, title: "No calendar data" }
         },
-        Some(Ok(week)) => rsx! {
-            div { class: "calendar-grid", id: "calendar-grid",
-                for day in week.days.iter().cloned() {
-                    DayColumn { key: "{day.date}", day, filter: filter() }
+        Some(Ok(week)) => {
+            let mut days = week.days.clone();
+            if filter() == ALL {
+                for day in &mut days {
+                    day.episodes = join_languages(&day.episodes);
                 }
             }
-        },
+            // All days share their rows, so cards beside each other end at the same height. The
+            // first row has the names of the days.
+            let longest = days.iter().map(|day| day.episodes.len()).max();
+            let rows = 1 + longest.unwrap_or_default().max(1);
+            rsx! {
+                div { class: "calendar-grid", id: "calendar-grid", style: "--rows: {rows}",
+                    for day in days {
+                        DayColumn { key: "{day.date}", day, filter: filter() }
+                    }
+                }
+            }
+        }
     };
     rsx! {
         {title("Calendar", "Upcoming episode releases")}
@@ -312,11 +324,6 @@ async fn load_titles(shows: HashMap<String, String>) {
 fn DayColumn(day: Day, filter: &'static str) -> Element {
     let date = dates::moment(&day.date);
     let is_today = date.is_some_and(dates::is_today);
-    let episodes = if filter == ALL {
-        join_languages(&day.episodes)
-    } else {
-        day.episodes.clone()
-    };
     rsx! {
         div {
             class: if is_today { "calendar-day today" } else { "calendar-day" },
@@ -335,11 +342,11 @@ fn DayColumn(day: Day, filter: &'static str) -> Element {
                 div { class: "calendar-day-date", {date.map(dates::day)} }
             }
             div { class: "calendar-day-content",
-                for (place, episode) in episodes.into_iter().enumerate() {
-                    Card { key: "{episode.id}{place}", episode, filter }
-                }
                 if day.episodes.is_empty() {
                     div { class: "calendar-day-empty", "No episodes" }
+                }
+                for (place, episode) in day.episodes.into_iter().enumerate() {
+                    Card { key: "{episode.id}{place}", episode, filter }
                 }
             }
         }
@@ -426,12 +433,10 @@ fn Card(episode: Episode, filter: &'static str) -> Element {
                 }
                 div { class: "calendar-episode-title", "{show}" }
                 if !line.is_empty() {
-                    div { class: "calendar-episode-line", title: "{line}", "{line}" }
+                    div { class: "calendar-episode-line", "{line}" }
                 }
                 if !episode.season_name.is_empty() && episode.season_name != episode.series_title {
-                    div { class: "calendar-episode-season", title: "{episode.season_name}",
-                        "{episode.season_name}"
-                    }
+                    div { class: "calendar-episode-season", "{episode.season_name}" }
                 }
                 if !offered.is_empty() {
                     div { class: "calendar-episode-langs",

@@ -63,69 +63,9 @@ public class StreamError
 [JsonObject(ItemNullValueHandling = NullValueHandling.Ignore)]
 public class ActiveStream
 {
-    [JsonProperty("deviceSubtype")]
-    public string DeviceSubtype { get; set; } = "";
-
-    [JsonProperty("accountId")]
-    public string AccountId { get; set; } = "";
-
-    [JsonProperty("deviceType")]
-    public string DeviceType { get; set; } = "";
-
-    [JsonProperty("subscription")]
-    public string Subscription { get; set; } = "";
-
-    [JsonProperty("maxKeepAliveSeconds")]
-    public int MaxKeepAliveSeconds { get; set; }
-
-    [JsonProperty("ttl")]
-    public int Ttl { get; set; }
-
-    [JsonProperty("episodeIdentity")]
-    public string EpisodeIdentity { get; set; } = "";
-
-    [JsonProperty("tabId")]
-    public string TabId { get; set; } = "";
-
-    [JsonProperty("country")]
-    public string Country { get; set; } = "";
-
-    [JsonProperty("clientId")]
-    public string ClientId { get; set; } = "";
-
-    [JsonProperty("active")]
-    public bool Active { get; set; }
-
-    [JsonProperty("deviceId")]
-    public string DeviceId { get; set; } = "";
-
     [JsonProperty("token")]
     public string Token { get; set; } = "";
 
-    [JsonProperty("assetId")]
-    public string AssetId { get; set; } = "";
-
-    [JsonProperty("sessionType")]
-    public string SessionType { get; set; } = "";
-
     [JsonProperty("contentId")]
     public string ContentId { get; set; } = "";
-
-    [JsonProperty("usesStreamLimits")]
-    public bool UsesStreamLimits { get; set; }
-
-    [JsonProperty("playbackType")]
-    public string PlaybackType { get; set; } = "";
-
-    [JsonProperty("pk")]
-    public string Pk { get; set; } = "";
-
-    [JsonProperty("id")]
-    public string Id { get; set; } = "";
-
-    [JsonProperty("createdTimestamp")]
-    public long CreatedTimestamp { get; set; }
-
-    [JsonProperty("lastKeepAliveTimestamp")]
-    public long LastKeepAliveTimestamp { get; set; }
 }

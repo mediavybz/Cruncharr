@@ -14,9 +14,6 @@ public static class ProcessPriority
     /// <summary>Background work that should yield: mux, decrypt, probe, frame extraction (nice 10).</summary>
     public static void Lower(Process? process) => Set(process, ProcessPriorityClass.BelowNormal);
 
-    /// <summary>Long CPU-bound encodes: run only on otherwise idle CPU (nice 19).</summary>
-    public static void Idle(Process? process) => Set(process, ProcessPriorityClass.Idle);
-
     private static void Set(Process? process, ProcessPriorityClass priority)
     {
         if (process == null) return;

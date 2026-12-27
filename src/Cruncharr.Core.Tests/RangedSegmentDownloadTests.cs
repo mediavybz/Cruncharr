@@ -1,6 +1,7 @@
 using System.Dynamic;
 using System.Net;
 using Cruncharr.Core.Configuration;
+using Cruncharr.Core.Models;
 using Cruncharr.Core.Utils;
 using Cruncharr.Core.Utils.HLS;
 using Cruncharr.Core.Utils.Parser;
@@ -10,7 +11,7 @@ namespace Cruncharr.Core.Tests;
 // Live 2026-10-10 failure: the parsers emit Cruncharr.Core.Utils.ByteRange but the segment
 // downloader declared its own HLS.ByteRange, so every ranged (SegmentBase/sidx) stream crashed with
 // a RuntimeBinderException before a single byte was requested. These tests pass real parser output
-// into the real downloader, the same handoff DownloadService.DownloadDashTracksAsync performs.
+// into the real downloader, the same handoff TrackLoader.DownloadDashTracksAsync performs.
 public class RangedSegmentDownloadTests : IDisposable
 {
     private const string MediaUrl = "https://cdn.example.test/video.mp4";
@@ -138,10 +139,10 @@ public class RangedSegmentDownloadTests : IDisposable
     [Fact]
     public void ProgrammingErrors_AreNotRetriedLikeNetworkFailures()
     {
-        Assert.True(Cruncharr.Core.Services.QueueService.IsDeterministicFailure(new Microsoft.CSharp.RuntimeBinder.RuntimeBinderException("binder")));
-        Assert.True(Cruncharr.Core.Services.QueueService.IsDeterministicFailure(new InvalidCastException()));
-        Assert.False(Cruncharr.Core.Services.QueueService.IsDeterministicFailure(new HttpRequestException("offline")));
-        Assert.False(Cruncharr.Core.Services.QueueService.IsDeterministicFailure(new IOException("disk")));
+        Assert.False(DownloadException.MayWorkLater(new Microsoft.CSharp.RuntimeBinder.RuntimeBinderException("binder")));
+        Assert.False(DownloadException.MayWorkLater(new InvalidCastException()));
+        Assert.True(DownloadException.MayWorkLater(new HttpRequestException("offline")));
+        Assert.True(DownloadException.MayWorkLater(new IOException("disk")));
     }
 
     private async Task<string> Download(List<dynamic> segments, HttpClient client, bool newDownloadMethod)

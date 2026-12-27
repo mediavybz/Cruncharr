@@ -16,7 +16,7 @@ public class SubtitleSignsClassificationTests
     public void SubFromDubVersion_SameLocale_IsSigns()
     {
         var sub = new SubtitleInfo { Lang = "en-US", IsCC = false, SourceAudioLocale = "en-US" };
-        Assert.True(DownloadService.IsSignsSubtitle(sub));
+        Assert.True(TrackLoader.IsSignsSubtitle(sub));
     }
 
     [Fact]
@@ -25,14 +25,14 @@ public class SubtitleSignsClassificationTests
         // Full en-US dialogue fetched from the ja-JP original version must NOT be signs,
         // even when an en-US dub was downloaded.
         var sub = new SubtitleInfo { Lang = "en-US", IsCC = false, SourceAudioLocale = "ja-JP" };
-        Assert.False(DownloadService.IsSignsSubtitle(sub));
+        Assert.False(TrackLoader.IsSignsSubtitle(sub));
     }
 
     [Fact]
     public void ClosedCaption_IsNeverSigns()
     {
         var sub = new SubtitleInfo { Lang = "en-US", IsCC = true, SourceAudioLocale = "en-US" };
-        Assert.False(DownloadService.IsSignsSubtitle(sub));
+        Assert.False(TrackLoader.IsSignsSubtitle(sub));
     }
 
     [Fact]
@@ -41,6 +41,6 @@ public class SubtitleSignsClassificationTests
         // When the playback response carried no audioLocale we must keep the track —
         // dropping a potential full dialogue sub is worse than muxing an extra signs track.
         var sub = new SubtitleInfo { Lang = "en-US", IsCC = false, SourceAudioLocale = null };
-        Assert.False(DownloadService.IsSignsSubtitle(sub));
+        Assert.False(TrackLoader.IsSignsSubtitle(sub));
     }
 }

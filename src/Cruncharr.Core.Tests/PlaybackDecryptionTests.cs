@@ -2,7 +2,6 @@ using Cruncharr.Core.Models;
 using Cruncharr.Core.Services;
 using Cruncharr.Core.Utils;
 using Cruncharr.Core.Utils.DRM;
-using Moq;
 
 namespace Cruncharr.Core.Tests;
 
@@ -23,7 +22,7 @@ public class PlaybackDecryptionTests
     {
         var primary = new CrAuthSettings { Endpoint = "tv/android_tv", UserAgent = "ANDROIDTV/3.75.0_22365 Android/16", Video = true, Audio = true };
 
-        var endpoints = DownloadService.BuildPlaybackEndpoints("GE00378913ENUS", primary);
+        var endpoints = TrackLoader.BuildPlaybackEndpoints("GE00378913ENUS", primary);
 
         var (endpoint, userAgent) = Assert.Single(endpoints);
         Assert.Equal($"{ApiUrls.Playback}/GE00378913ENUS/tv/android_tv/play", endpoint);
@@ -34,17 +33,11 @@ public class PlaybackDecryptionTests
     [Fact]
     public async Task LicenseHeadersUseATokenRefreshedAtRequestTime()
     {
-        var token = new CrToken { access_token = "token-from-play-time" };
-        var auth = new Mock<ICrunchyrollAuthService>();
+        var session = new FakeSession("token-from-play-time", "renewed-token");
         using var transport = new HttpClientWrapper();
-        auth.SetupGet(a => a.HttpClient).Returns(transport);
-        auth.SetupGet(a => a.Token).Returns(() => token);
-        auth.Setup(a => a.RefreshTokenAsync(true, It.IsAny<CancellationToken>(), false))
-            .Callback(() => token = new CrToken { access_token = "renewed-token" })
-            .ReturnsAsync(true);
-        var download = new DownloadService(auth.Object, Mock.Of<ICrunchyrollApiService>());
+        var loader = new TrackLoader(session, transport);
 
-        var headers = await download.CreateLicenseAuthDataAsync("GE00378913ENUS", "video-token", TestContext.Current.CancellationToken);
+        var headers = await loader.CreateLicenseAuthDataAsync("GE00378913ENUS", "video-token", TestContext.Current.CancellationToken);
 
         Assert.Equal("Bearer renewed-token", headers["authorization"]);
         Assert.Equal("GE00378913ENUS", headers["x-cr-content-id"]);
@@ -58,7 +51,7 @@ public class PlaybackDecryptionTests
         var audioKeys = new List<ContentKey> { Key(2) };
         var requested = new List<string>();
 
-        var keys = await DownloadService.ResolveTrackKeysAsync(
+        var keys = await TrackLoader.ResolveTrackKeysAsync(
             ["video-pssh", "audio-pssh", null, "audio-pssh", ""],
             new Dictionary<string, List<ContentKey>> { ["video-pssh"] = videoKeys },
             pssh =>
@@ -77,7 +70,7 @@ public class PlaybackDecryptionTests
     {
         var requested = new List<string>();
 
-        await DownloadService.ResolveTrackKeysAsync(
+        await TrackLoader.ResolveTrackKeysAsync(
             ["video-pssh"],
             new Dictionary<string, List<ContentKey>> { ["video-pssh"] = [] },
             pssh =>
@@ -96,7 +89,7 @@ public class PlaybackDecryptionTests
         var audio = new List<(string Path, string Lang)> { ("/tmp/x/audio_enus.enc.m4s", "en-US") };
 
         var error = Assert.Throws<DownloadException>(() =>
-            DownloadService.DropUndecryptedTracks(files, audio, new HashSet<string>(files)));
+            TrackLoader.DropUndecryptedTracks(files, audio, new HashSet<string>(files)));
 
         Assert.Contains("audio_enus.enc.m4s", error.Message);
         Assert.Equal(DownloadErrorType.Unknown, error.ErrorType);
@@ -113,11 +106,21 @@ public class PlaybackDecryptionTests
         };
         var required = new HashSet<string> { "/tmp/x/video.m4s", "/tmp/x/audio_enus.m4s" };
 
-        var dropped = DownloadService.DropUndecryptedTracks(files, audio, required);
+        var dropped = TrackLoader.DropUndecryptedTracks(files, audio, required);
 
         Assert.Equal(["/tmp/x/audio_kokr.enc.m4s"], dropped);
         Assert.Equal(["/tmp/x/video.m4s", "/tmp/x/audio_enus.m4s"], files);
         Assert.Equal([("/tmp/x/audio_enus.m4s", "en-US")], audio);
+    }
+
+    [Fact]
+    public void ContentKeys_ArePreferredOverSigningKeys()
+    {
+        var signing = new ContentKey { Type = "Signing", Bytes = [1] };
+        var content = new ContentKey { Type = "Content", Bytes = [2] };
+
+        Assert.Equal([content], TrackLoader.GetContentKeys([signing, content]));
+        Assert.Equal([signing], TrackLoader.GetContentKeys([signing]));
     }
 
     private static ContentKey Key(byte id) => new() { KeyID = [id], Bytes = [id], Type = "CONTENT" };

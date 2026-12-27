@@ -25,7 +25,7 @@ public class HttpClientWrapper : IDisposable
     public HttpClient Client => _client;
     public CookieContainer CookieContainer => _cookieContainer;
 
-    public HttpClientWrapper(CruncharrConfig? config = null, ILogger<HttpClientWrapper>? logger = null)
+    public HttpClientWrapper(CruncharrConfig? config = null, ILogger<HttpClientWrapper>? logger = null, HttpMessageHandler? transport = null)
     {
         _config = config;
         _logger = logger;
@@ -59,7 +59,7 @@ public class HttpClientWrapper : IDisposable
         _handler.Proxy = new ConfiguredProxy(() => _config?.Proxy);
         _handler.UseProxy = true;
 
-        _client = new HttpClient(_handler);
+        _client = new HttpClient(transport ?? _handler);
         _client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36");
         _client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
         _client.DefaultRequestHeaders.AcceptEncoding.ParseAdd("gzip, deflate, br");
@@ -360,14 +360,7 @@ public class HttpClientWrapper : IDisposable
         }
     }
 
-    /// <summary>Clear all stored cookies. Called at login start so a stale etp_rt from a
-    /// previous session can't pollute the SSO /authorize step ("Missing authorization code").</summary>
-    public void ClearCookies()
-    {
-        _cookieStore.Clear();
-    }
-
-    public void AddCookie(string domain, Cookie cookie)
+    private void AddCookie(string domain, Cookie cookie)
     {
         var domainLock = _cookieLocks.GetOrAdd(domain, _ => new object());
         lock (domainLock)
@@ -396,20 +389,6 @@ public class HttpClientWrapper : IDisposable
         _client?.Dispose();
         _handler?.Dispose();
         _flareSolverrClient?.Dispose();
-    }
-
-    public string? GetCookieValue(string domain, string cookieName)
-    {
-        if (_cookieStore.TryGetValue(domain, out var cookies))
-        {
-            var domainLock = _cookieLocks.GetOrAdd(domain, _ => new object());
-            lock (domainLock)
-            {
-                var cookie = cookies.FirstOrDefault(c => c.Name == cookieName);
-                return cookie?.Value;
-            }
-        }
-        return null;
     }
 }
 

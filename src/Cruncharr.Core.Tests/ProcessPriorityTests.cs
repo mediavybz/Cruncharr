@@ -11,21 +11,16 @@ public class ProcessPriorityTests
     public void MediaProcesses_RunBelowNormalPriority()
     {
         using var lowered = StartIdleProcess();
-        using var idle = StartIdleProcess();
         try
         {
             ProcessPriority.Lower(lowered);
-            ProcessPriority.Idle(idle);
 
             lowered.Refresh();
-            idle.Refresh();
             Assert.Equal(ProcessPriorityClass.BelowNormal, lowered.PriorityClass);
-            Assert.Equal(ProcessPriorityClass.Idle, idle.PriorityClass);
         }
         finally
         {
-            foreach (var process in new[] { lowered, idle })
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
+            if (!lowered.HasExited) lowered.Kill(entireProcessTree: true);
         }
     }
 
@@ -35,7 +30,7 @@ public class ProcessPriorityTests
         using var exited = Process.Start(new ProcessStartInfo("dotnet", "--version") { RedirectStandardOutput = true, UseShellExecute = false })!;
         exited.WaitForExit();
         ProcessPriority.Lower(exited);
-        ProcessPriority.Idle(null);
+        ProcessPriority.Lower(null);
     }
 
     private static Process StartIdleProcess()

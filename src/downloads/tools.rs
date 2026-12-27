@@ -170,6 +170,17 @@ pub async fn probe(path: &Path) -> Result<Probe, String> {
 pub async fn is_playable(track: &Path) -> Result<bool, String> {
     /// Good files give no complaints at all.
     const FRAMES_PER_COMPLAINT: usize = 20;
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Answer {
+        streams: Vec<Stream>,
+    }
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Stream {
+        nb_read_frames: String,
+    }
+
     let args = [
         "-v",
         "error",
@@ -179,12 +190,15 @@ pub async fn is_playable(track: &Path) -> Result<bool, String> {
         "-show_entries",
         "stream=nb_read_frames",
         "-of",
-        "csv=p=0",
+        "json",
         &text(track),
     ];
     let output = finish("ffprobe", &args.map(String::from)).await?;
-    let frames = String::from_utf8_lossy(&output.stdout);
-    let frames: usize = frames.trim().parse().unwrap_or(0);
+    let answer: Answer = serde_json::from_slice(&output.stdout).unwrap_or_default();
+    let counts = answer.streams.iter();
+    let frames: usize = counts
+        .filter_map(|s| s.nb_read_frames.parse::<usize>().ok())
+        .sum();
     let complaints = String::from_utf8_lossy(&output.stderr).lines().count();
     if complaints > 0 {
         let first = complaint("ffprobe", &output);
@@ -194,4 +208,32 @@ pub async fn is_playable(track: &Path) -> Result<bool, String> {
         );
     }
     Ok(frames > 0 && complaints * FRAMES_PER_COMPLAINT <= frames)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The size of the buffer is written into the file, which FFprobe lists as an additional
+    /// property of the video.
+    #[tokio::test]
+    async fn a_track_with_additional_properties_is_playable() {
+        if run("ffmpeg", &["-version".to_owned()]).await.is_err() {
+            eprintln!("FFmpeg is not installed, so this is not checked");
+            return;
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let track = folder.path().join("video.mp4");
+        let mut args = "-v error -f lavfi -i testsrc=size=160x90:rate=10 -t 1 \
+                        -c:v mpeg2video -maxrate 500k -bufsize 1000k"
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        args.push(text(&track));
+        run("ffmpeg", &args).await.unwrap();
+        assert!(is_playable(&track).await.unwrap());
+
+        std::fs::write(&track, "no video at all").unwrap();
+        assert!(!is_playable(&track).await.unwrap());
+    }
 }

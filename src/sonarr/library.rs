@@ -182,6 +182,7 @@ impl Library {
             .map(|show| (show.id.as_str(), show.title.as_str()))
             .collect();
         let mut unsure = Vec::new();
+        let failed_before;
         {
             let Some(mut known) = self.current(library) else {
                 return Ok(());
@@ -189,7 +190,7 @@ impl Library {
             let index = TitleIndex::new(series);
             let now = Utc::now();
             known.pending.clear();
-            known.failures.clear();
+            failed_before = std::mem::take(&mut known.failures);
             known.is_unavailable = false;
             let is_same = |id: &str, title: &str| titles.get(id) == Some(&title);
             known.matches.retain(|id, found| is_same(id, &found.title));
@@ -238,13 +239,17 @@ impl Library {
                     known.rejected.insert(id.clone(), rejected);
                 }
                 Err(failure) => {
-                    tracing::warn!("{title} could not be compared with Sonarr: {failure}");
-                    known.is_unavailable = true;
-                    known.failures.push(Unverified {
+                    let failed = Unverified {
                         series_id: id.clone(),
                         title: title.clone(),
                         reason: failure.to_string(),
-                    });
+                    };
+                    // The checks go on every few minutes. The log should not repeat itself.
+                    if !failed_before.contains(&failed) {
+                        tracing::warn!("{title} could not be compared with Sonarr: {failure}");
+                    }
+                    known.is_unavailable = true;
+                    known.failures.push(failed);
                     continue;
                 }
             }

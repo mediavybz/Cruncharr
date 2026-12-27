@@ -51,6 +51,9 @@ public class DownloadService : IDownloadService
     /// </summary>
     public Action<LoadedTracks>? TracksLoaded { get; init; }
 
+    /// <summary>Hears the width and height of the video before it is loaded.</summary>
+    public Action<int, int>? VideoChosen { get; init; }
+
     public DownloadService(ICrunchyrollAuthService auth, ICrunchyrollApiService api, ILogger<DownloadService>? logger = null, IHistoryService? history = null, IVideoSyncer? videoSyncer = null, IEncodingService? encodingService = null, IQueueService? queueService = null, ISonarrService? sonarrService = null, ISonarrAcquisitionService? sonarrRequests = null)
     {
         _auth = auth;
@@ -1841,8 +1844,7 @@ public class DownloadService : IDownloadService
                         .Where(file => !audioPaths.Contains(file) && !syncVideos.ContainsValue(file))
                         .Select(file => (file, videoLocales.GetValueOrDefault(file, episode.AudioLocale))).ToList(),
                     audioTrackLanguages,
-                    playbackData.Subtitles ?? [],
-                    syncVideos));
+                    playbackData.Subtitles ?? []));
                 return new DownloadResult { Success = true, Episode = episode };
             }
 
@@ -2487,10 +2489,20 @@ public class DownloadService : IDownloadService
             }
 
             // Check for stream errors
+            var streamError = string.IsNullOrEmpty(content) ? null : StreamError.FromJson(content);
+            if (StreamError.IsRateLimited(error, streamError))
+            {
+                rateLimited = true;
+                retryDelaySeconds = GetRetryDelaySeconds(retryAttempt, config);
+                if (headers.TryGetValue("retry-after", out var retryAfter) && int.TryParse(retryAfter, out var parsedRetryAfter))
+                {
+                    retryDelaySeconds = parsedRetryAfter;
+                }
+                continue;
+            }
+
             if (!string.IsNullOrEmpty(content))
             {
-                var streamError = StreamError.FromJson(content);
-
                 if (streamError?.IsTooManyActiveStreamsError() == true)
                 {
                     _logger?.LogWarning("Too many active streams detected. De-authing existing streams...");
@@ -2511,17 +2523,6 @@ public class DownloadService : IDownloadService
                 if (streamError?.IsMaturityRatingError() == true)
                 {
                     throw new DownloadException("Account maturity rating is lower than video rating. Change it in Crunchyroll account settings.", DownloadErrorType.MaturityRating);
-                }
-
-                if (streamError?.IsPlaybackRateLimitError() == true)
-                {
-                    rateLimited = true;
-                    retryDelaySeconds = GetRetryDelaySeconds(retryAttempt, config);
-                    if (headers.TryGetValue("retry-after", out var retryAfter) && int.TryParse(retryAfter, out var parsedRetryAfter))
-                    {
-                        retryDelaySeconds = parsedRetryAfter;
-                    }
-                    continue;
                 }
 
                 // Check for subscription/auth errors
@@ -2580,6 +2581,11 @@ public class DownloadService : IDownloadService
             _logger?.LogWarning("Playback API rate limited on all endpoints. Retrying in {Delay}s...", retryDelaySeconds);
             await Task.Delay(TimeSpan.FromSeconds(retryDelaySeconds), cancellationToken);
             return await GetPlaybackDataAsync(episodeId, useBetaApi, cancellationToken, config, retryAttempt + 1);
+        }
+
+        if (rateLimited)
+        {
+            throw new DownloadException("Crunchyroll wants fewer requests right now. Try again later.", DownloadErrorType.NetworkError);
         }
 
         throw new DownloadException("Failed to get playback data from all endpoints. The content may not be available in your region.", DownloadErrorType.NetworkError);
@@ -3081,6 +3087,7 @@ public class DownloadService : IDownloadService
 
         // Select video/audio tracks using ported upstream logic
         var chosenVideo = SelectVideoTrackQma(videoItems, config.Download.QualityVideo, config);
+        if (!audioOnly && chosenVideo?.quality is { } size) VideoChosen?.Invoke(size.width, size.height);
         var chosenAudios = SelectAudioTracksUpstream(audioItems, selectedDubs?.Count > 0
             ? selectedDubs
             : config.Download.DubLanguages);
@@ -4489,8 +4496,7 @@ public class PlaybackData
 public sealed record LoadedTracks(
     IReadOnlyList<(string Path, string Lang)> Videos,
     IReadOnlyList<(string Path, string Lang)> Audio,
-    IReadOnlyList<SubtitleInfo> Subtitles,
-    IReadOnlyDictionary<string, string> Comparisons);
+    IReadOnlyList<SubtitleInfo> Subtitles);
 
 public class SubtitleInfo
 {

@@ -140,8 +140,9 @@ impl History {
         let link = || -> Result<_, String> {
             let show = self.show(show_id)?;
             let known = show.as_ref().and_then(|show| {
-                let mut episodes = show.episodes();
-                episodes.find(|known| known.id == episode.id)
+                // A dub is listed under the id of its original version.
+                let ids = [&episode.id, &episode.guid];
+                show.episodes().find(|known| ids.contains(&&known.id))
             });
             Ok(known.map(|known| {
                 (

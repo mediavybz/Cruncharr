@@ -1,4 +1,4 @@
-//! Artwork, the background picture and the list of video hardware.
+//! Artwork and the background picture.
 
 use std::path::Path;
 
@@ -7,18 +7,16 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::Router;
 use serde::Deserialize;
 
 use super::{ApiError, AppState};
-use crate::hardware::{self, Accelerator};
 use crate::images::ImageError;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/images", get(image))
         .route("/api/v1/config/background", get(background))
-        .route("/api/v1/hardware/accelerators", get(accelerators))
 }
 
 #[derive(Deserialize)]
@@ -83,8 +81,4 @@ async fn background(State(state): State<AppState>) -> Result<Response, ApiError>
     };
     let content = tokio::fs::read(path).await.map_err(|_| missing())?;
     Ok(([(CONTENT_TYPE, kind)], content).into_response())
-}
-
-async fn accelerators() -> Json<Vec<Accelerator>> {
-    Json(hardware::accelerators().await)
 }

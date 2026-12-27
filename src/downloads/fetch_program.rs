@@ -9,8 +9,9 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc::UnboundedSender;
 
-use super::tools::{self, Priority};
+use super::tools::{self, Priority, Probe};
 use super::{Failed, Fetcher, Fetching, Order, Report, Step, Tracks};
 use crate::config::{Config, ConfigStore};
 use crate::crunchyroll::Session;
@@ -26,6 +27,7 @@ pub struct FetchProgram {
 #[serde(rename_all = "camelCase")]
 enum Message {
     Step(Step),
+    Video(Probe),
     NeedsToken(serde::de::IgnoredAny),
     Tracks(Tracks),
     Failed(Failed),
@@ -64,8 +66,9 @@ impl FetchProgram {
             unreachable!("all three were asked for");
         };
         tokio::spawn(pass_on(BufReader::new(log)));
+        let chosen = order.chosen.clone();
         let order = self.describe(order).map_err(Failed::for_good)?;
-        self.converse(order, BufReader::new(output), input, &report)
+        self.converse(order, BufReader::new(output), input, &report, &chosen)
             .await
             .map_err(broken)?
     }
@@ -95,12 +98,15 @@ impl FetchProgram {
         output: impl AsyncBufRead + Unpin,
         mut input: impl AsyncWrite + Unpin,
         report: &Report,
+        chosen: &UnboundedSender<Probe>,
     ) -> std::io::Result<Result<Tracks, Failed>> {
         send(&mut input, &order).await?;
         let mut lines = output.lines();
         while let Some(line) = lines.next_line().await? {
             match serde_json::from_str(&line)? {
                 Message::Step(step) => report.step(step),
+                // Nobody listens once the download is stopped.
+                Message::Video(probe) => _ = chosen.send(probe),
                 Message::NeedsToken(_) => send(&mut input, &self.access().await).await?,
                 Message::Tracks(tracks) => return Ok(Ok(tracks)),
                 Message::Failed(failed) => return Ok(Err(failed)),
@@ -138,8 +144,10 @@ async fn pass_on(log: impl AsyncBufRead + Unpin) {
     let mut lines = log.lines();
     while let Ok(Some(line)) = lines.next_line().await {
         match line.split_once(": ") {
+            Some(("Debug", text)) => tracing::debug!("{text}"),
             Some(("Information", text)) => tracing::info!("{text}"),
             Some(("Warning", text)) => tracing::warn!("{text}"),
+            Some(("Error" | "Critical", text)) => tracing::error!("{text}"),
             _ => tracing::error!("{line}"),
         }
     }
@@ -148,6 +156,8 @@ async fn pass_on(log: impl AsyncBufRead + Unpin) {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+
+    use tokio::sync::mpsc::unbounded_channel;
 
     use super::super::mux::AudioFile;
     use super::super::News;
@@ -187,14 +197,19 @@ mod tests {
         });
         let said = lines.join("\n");
         let mut sent = Vec::new();
+        let (chosen, mut videos) = unbounded_channel();
         let result = program(service)
             .converse(
                 json!({"versionId": "E1"}),
                 said.as_bytes(),
                 &mut sent,
                 &report,
+                &chosen,
             )
             .await;
+        if said.contains("video\":") {
+            assert_eq!(videos.recv().await.unwrap().quality(), 1080);
+        }
         let sent = String::from_utf8(sent).unwrap();
         let sent = sent.lines().map(|line| serde_json::from_str(line).unwrap());
         let steps = steps.lock().unwrap().clone();
@@ -209,8 +224,9 @@ mod tests {
             &service,
             &[
                 r#"{"needsToken":true}"#,
+                r#"{"video":{"width":1920,"height":816}}"#,
                 r#"{"step":{"percent":40.5,"doing":"Loading","bytesPerSecond":1000,"secondsLeft":3.5}}"#,
-                r#"{"tracks":{"videos":[],"audio":[{"path":"a.m4a","locale":"ja-JP","isDescription":true}],"subtitles":[{"locale":"en-US","address":"https://x","format":"ass","isClosedCaption":false,"audioLocale":null}],"comparisons":{"en-US":"s.mp4"}}}"#,
+                r#"{"tracks":{"videos":[],"audio":[{"path":"a.m4a","locale":"ja-JP","isDescription":true}],"subtitles":[{"locale":"en-US","address":"https://x","format":"ass","isClosedCaption":false,"audioLocale":null}]}}"#,
             ],
         )
         .await;
@@ -225,7 +241,6 @@ mod tests {
             }]
         );
         assert_eq!(tracks.subtitles[0].address, "https://x");
-        assert_eq!(tracks.comparisons["en-US"], PathBuf::from("s.mp4"));
         assert_eq!(steps.len(), 1);
         assert_eq!((steps[0].percent, steps[0].bytes_per_second), (40.5, 1000));
         assert_eq!(sent[0], json!({"versionId": "E1"}));
@@ -272,6 +287,7 @@ mod tests {
                 ..Download::default()
             },
             folder: "work".into(),
+            chosen: unbounded_channel().0,
         };
         let told = program(&service).describe(order).unwrap().to_string();
         assert!(!told.contains("secret"));
@@ -312,6 +328,7 @@ mod tests {
             subtitles: vec!["en-US".into()],
             settings: Download::default(),
             folder: service.dir.path().join("work"),
+            chosen: unbounded_channel().0,
         };
         let failed = program.unwrap().fetch(order, report).await.unwrap_err();
         assert!(failed.may_work_later, "{failed:?}");

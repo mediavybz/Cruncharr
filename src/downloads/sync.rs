@@ -1,249 +1,246 @@
-//! Finds out how much later or earlier a dub starts, by comparing the pictures of both videos.
-//! Dubs often have another intro of the publisher, or none.
+//! Finds out how much later or earlier a dub starts, by comparing its sound with that of another
+//! version. The voices differ, but music and effects are the same recording. Dubs often have
+//! another intro of the publisher, or none.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use super::tools::{self, text};
 
-const WIDTH: usize = 256;
-const HEIGHT: usize = 144;
-const PIXELS: usize = WIDTH * HEIGHT;
-const START_LASTS: f64 = 120.0;
-const END_LASTS: f64 = 360.0;
-/// How alike two pictures have to be, where 1 means equal.
-const LIKENESS: f64 = 0.9;
-/// How far apart the brightness of two pictures may be on average, where 1 is black and white.
-const DIFFERENCE: f64 = 0.04;
+/// Samples per second. Enough to be exact to a quarter of a millisecond.
+const RATE: usize = 4000;
+/// The sound that is searched for in the other version.
+const PIECE: usize = 40 * RATE;
+/// How far away from its own place a piece is searched for.
+const REACH: usize = 60 * RATE;
+const PIECES: usize = 8;
+/// How far the best match of a piece has to stand out. Without a match, this is about 1.
+const CLEAR: f32 = 1.5;
+/// Places that differ by less are the same shift, in seconds.
+const SAME: f64 = 0.1;
 
-/// The first picture of a scene.
-struct Scene {
-    at: f64,
-    pixels: Vec<u8>,
-    mean: f64,
-    variance: f64,
-}
+/// The sound of a track with one channel.
+pub struct Sound(Vec<i16>);
 
-/// The seconds by which the sound of `other` has to be moved to fit `base`.
-pub async fn offset(base: &Path, other: &Path, accelerator: Option<&str>) -> Result<f64, String> {
-    let (base_length, other_length) = tokio::try_join!(length(base), length(other))?;
-    let window = |path, from, lasts| scenes(path, from, lasts, accelerator);
-    let (base_start, other_start) = tokio::try_join!(
-        window(base, 0.0, START_LASTS),
-        window(other, 0.0, START_LASTS)
-    )?;
-    let end_of = |length: f64| (length - END_LASTS).max(0.0);
-    let (mut base_end, mut other_end) = tokio::try_join!(
-        window(base, end_of(base_length), END_LASTS),
-        window(other, end_of(other_length), END_LASTS)
-    )?;
-    let offsets = tokio::task::spawn_blocking(move || {
-        base_end.reverse();
-        other_end.reverse();
-        let start = first_match(&base_start, &other_start);
-        start.zip(first_match(&base_end, &other_end))
-    });
-    let offsets = offsets.await.map_err(|error| error.to_string())?;
-    let (start, end) = offsets.ok_or("The videos have too few pictures in common.")?;
-    tracing::info!("The dub is {start:.2} s off at the start and {end:.2} s at the end");
-    match (start - end).abs() {
-        difference if difference < 0.1 => Ok(start),
-        difference if difference > 1.0 => Err(format!(
-            "The dub is cut differently: {start:.2} s off at the start, {end:.2} s at the end."
-        )),
-        _ => Ok(end),
-    }
-}
-
-async fn length(path: &Path) -> Result<f64, String> {
-    match tools::probe(path).await?.seconds {
-        seconds if seconds > 0.0 => Ok(seconds),
-        _ => Err("The length of a video is not known.".into()),
-    }
-}
-
-fn first_match(base: &[Scene], other: &[Scene]) -> Option<f64> {
-    base.iter().find_map(|scene| {
-        let same = other.iter().find(|candidate| scene.is_like(candidate))?;
-        Some(scene.at - same.at)
-    })
-}
-
-impl Scene {
-    fn new(at: f64, pixels: Vec<u8>) -> Self {
-        let sum: u64 = pixels.iter().map(|pixel| u64::from(*pixel)).sum();
-        let mean = sum as f64 / PIXELS as f64;
-        let squares = pixels
-            .iter()
-            .map(|pixel| (f64::from(*pixel) - mean).powi(2));
-        let variance = squares.sum::<f64>() / PIXELS as f64;
-        Self {
-            at,
-            pixels,
-            mean,
-            variance,
-        }
-    }
-
-    /// A picture in one colour looks like any other in that colour.
-    fn is_plain(&self) -> bool {
-        const LEAST_CONTRAST: f64 = 0.05 * 255.0;
-        self.variance.sqrt() < LEAST_CONTRAST
-    }
-
-    fn is_like(&self, other: &Scene) -> bool {
-        if self.is_plain() || other.is_plain() {
-            return false;
-        }
-        let pairs = || self.pixels.iter().zip(&other.pixels);
-        let difference: u64 = pairs().map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
-        if difference as f64 / PIXELS as f64 >= DIFFERENCE * 255.0 {
-            return false;
-        }
-        let products =
-            pairs().map(|(a, b)| (f64::from(*a) - self.mean) * (f64::from(*b) - other.mean));
-        let covariance = products.sum::<f64>() / PIXELS as f64;
-        // Structural similarity, with its usual constants for 8 bits.
-        let (c1, c2) = ((0.01_f64 * 255.0).powi(2), (0.03_f64 * 255.0).powi(2));
-        let brightness =
-            (2.0 * self.mean * other.mean + c1) / (self.mean.powi(2) + other.mean.powi(2) + c1);
-        let structure = (2.0 * covariance + c2) / (self.variance + other.variance + c2);
-        brightness * structure > LIKENESS
-    }
-}
-
-/// Reads the pictures where the scene changes, small and grey.
-async fn scenes(
-    path: &Path,
-    from: f64,
-    lasts: f64,
-    accelerator: Option<&str>,
-) -> Result<Vec<Scene>, String> {
-    let output = tools::run("ffmpeg", &arguments(path, from, lasts, accelerator)).await?;
-    let log = String::from_utf8_lossy(&output.stderr);
-    let times = log.lines().filter_map(|line| {
-        let (_, rest) = line.split_once("pts_time:")?;
-        rest.split_whitespace().next()?.parse::<f64>().ok()
-    });
-    let pictures = output.stdout.as_chunks::<PIXELS>().0.iter();
-    let scenes = times.zip(pictures);
-    Ok(scenes
-        .map(|(at, pixels)| Scene::new(from + at, pixels.to_vec()))
-        .collect())
-}
-
-fn arguments(path: &Path, from: f64, lasts: f64, accelerator: Option<&str>) -> Vec<String> {
-    // It is a plain name, such as `cuda`. Anything else could smuggle in other options.
-    let is_name = |name: &&str| {
-        let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '_';
-        !name.is_empty() && name.len() <= 32 && *name != "none" && name.chars().all(is_plain)
-    };
-    let accelerator = accelerator.filter(is_name);
-    let filter = format!(
-        "select='gt(scene,0.1)',scale={WIDTH}:{HEIGHT}:flags=bilinear,format=gray,showinfo"
-    );
-    let mut args: Vec<String> = ["-nostdin", "-hide_banner"].map(String::from).to_vec();
-    if let Some(name) = accelerator {
-        args.extend(["-hwaccel".to_owned(), name.to_owned()]);
-    }
-    args.extend(
-        [
-            "-ss",
-            &from.to_string(),
-            "-t",
-            &lasts.to_string(),
+impl Sound {
+    pub async fn of(track: &Path) -> Result<Self, String> {
+        let args = [
+            "-nostdin",
+            "-v",
+            "error",
             "-i",
-            &text(path),
-            "-an",
-            "-vf",
-            &filter,
-            "-fps_mode",
-            "vfr",
+            &text(track),
+            "-map",
+            "0:a:0",
+            "-ac",
+            "1",
+            "-ar",
+            &RATE.to_string(),
             "-f",
-            "rawvideo",
+            "s16le",
             "-",
-        ]
-        .map(String::from),
-    );
-    args
+        ];
+        let output = tools::run("ffmpeg", &args.map(String::from)).await?;
+        let samples = output.stdout.as_chunks::<2>().0.iter();
+        Ok(Self(
+            samples.map(|bytes| i16::from_le_bytes(*bytes)).collect(),
+        ))
+    }
+}
+
+/// The seconds by which `other` has to be moved to fit `base`.
+pub async fn offset(base: Arc<Sound>, other: Sound) -> Result<f64, String> {
+    let shifts = tokio::task::spawn_blocking(move || shifts(&base.0, &other.0));
+    common(shifts.await.map_err(|error| error.to_string())?)
+}
+
+/// The shift in seconds at several places of the track, where it is clear.
+fn shifts(base: &[i16], other: &[i16]) -> Vec<Option<f64>> {
+    let length = PIECE.min(base.len());
+    let pieces = (2 * base.len() / PIECE).clamp(1, PIECES);
+    let place = |piece: usize| (base.len() - length) * piece / (pieces - 1).max(1);
+    let shift = |start: usize| {
+        let from = start.saturating_sub(REACH).min(other.len());
+        let to = (start + length + REACH).min(other.len());
+        let found = find(&base[start..start + length], &other[from..to])?;
+        Some((start as f64 - from as f64 - found as f64) / RATE as f64)
+    };
+    (0..pieces).map(|piece| shift(place(piece))).collect()
+}
+
+/// The shift that most places agree on.
+fn common(shifts: Vec<Option<f64>>) -> Result<f64, String> {
+    let needed = shifts.len().min(3);
+    let mut clear: Vec<f64> = shifts.into_iter().flatten().collect();
+    clear.sort_by(f64::total_cmp);
+    if clear.len() < needed {
+        return Err("The sound of both versions has too little in common.".into());
+    }
+    let middle = clear[clear.len() / 2];
+    let agreeing = clear.iter().filter(|shift| (*shift - middle).abs() < SAME);
+    // A song that is repeated can mislead one place.
+    if agreeing.count() * 4 < clear.len() * 3 {
+        let (least, most) = (clear[0], clear[clear.len() - 1]);
+        return Err(format!(
+            "The versions are cut differently: between {least:.2} s and {most:.2} s off."
+        ));
+    }
+    Ok(middle)
+}
+
+/// Where in `sound` a piece begins, in samples. Negative if its beginning is missing there.
+///
+/// This is a cross-correlation in which every frequency counts the same (GCC-PHAT). It finds the
+/// same recording even below loud voices.
+fn find(piece: &[i16], sound: &[i16]) -> Option<i64> {
+    let length = (piece.len() + sound.len()).next_power_of_two();
+    // Both are real numbers, so one transformation does for both.
+    let number = |samples: &[i16], at: usize| samples.get(at).map_or(0.0, |s| f32::from(*s));
+    let mut values: Vec<Complex> = (0..length)
+        .map(|at| Complex(number(piece, at), number(sound, at)))
+        .collect();
+    let turns = turns(length);
+    transform(&mut values, &turns);
+    let spectrum = |at: usize| {
+        let (a, b) = (values[at], values[(length - at) % length]);
+        let piece = Complex((a.0 + b.0) / 2.0, (a.1 - b.1) / 2.0);
+        let sound = Complex((a.1 + b.1) / 2.0, (b.0 - a.0) / 2.0);
+        // The product of the sound with the conjugated piece.
+        sound.times(Complex(piece.0, -piece.1))
+    };
+    let mut products: Vec<Complex> = (0..length).map(spectrum).collect();
+    let loudness = |value: &Complex| value.0.hypot(value.1);
+    let average = products.iter().map(loudness).sum::<f32>() / length as f32;
+    if average <= 0.0 {
+        return None;
+    }
+    for product in &mut products {
+        let weight = 1.0 / (loudness(product) + average * 1e-3);
+        // Conjugated, because that makes the next transformation the way back.
+        *product = Complex(product.0 * weight, -product.1 * weight);
+    }
+    transform(&mut products, &turns);
+
+    let likeness = |at: usize| products[at].0.abs();
+    let best = (0..length).max_by(|a, b| likeness(*a).total_cmp(&likeness(*b)))?;
+    // The best match is not one sample wide.
+    let is_apart = |at: &usize| {
+        let distance = at.abs_diff(best);
+        distance.min(length - distance) > RATE / 50
+    };
+    let next = (0..length).filter(is_apart).map(likeness);
+    let next = next.max_by(f32::total_cmp)?;
+    let position = match best < sound.len() {
+        true => best as i64,
+        false => best as i64 - length as i64,
+    };
+    (likeness(best) > CLEAR * next).then_some(position)
+}
+
+#[derive(Clone, Copy)]
+struct Complex(f32, f32);
+
+impl Complex {
+    fn times(self, other: Self) -> Self {
+        Self(
+            self.0 * other.0 - self.1 * other.1,
+            self.0 * other.1 + self.1 * other.0,
+        )
+    }
+}
+
+/// The first half of the unit circle in `length / 2` steps.
+fn turns(length: usize) -> Vec<Complex> {
+    let angle = |at: usize| -std::f64::consts::TAU * at as f64 / length as f64;
+    let turn = |at| Complex(angle(at).cos() as f32, angle(at).sin() as f32);
+    (0..length / 2).map(turn).collect()
+}
+
+/// The Fourier transformation. The number of values has to be a power of two above 1.
+fn transform(values: &mut [Complex], turns: &[Complex]) {
+    let length = values.len();
+    let unused_bits = usize::BITS - length.trailing_zeros();
+    for at in 0..length {
+        let other = at.reverse_bits() >> unused_bits;
+        if other > at {
+            values.swap(at, other);
+        }
+    }
+    let mut half = 1;
+    while half < length {
+        let step = length / (2 * half);
+        for block in values.chunks_exact_mut(2 * half) {
+            let (first, second) = block.split_at_mut(half);
+            let turns = turns.iter().step_by(step);
+            for ((a, b), turn) in first.iter_mut().zip(second).zip(turns) {
+                let turned = b.times(*turn);
+                *b = Complex(a.0 - turned.0, a.1 - turned.1);
+                *a = Complex(a.0 + turned.0, a.1 + turned.1);
+            }
+        }
+        half *= 2;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A picture of stripes, which are as wide as the seed says.
-    fn scene(at: f64, seed: usize) -> Scene {
-        let pixel = |n: usize| {
-            if (n / seed).is_multiple_of(2) {
-                200
-            } else {
-                40
-            }
+    /// Noise that is the same for the same seed.
+    fn noise(seed: u64, seconds: usize, loudness: i64) -> Vec<i16> {
+        let mut state = seed;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((state >> 33) as i64 % (2 * loudness) - loudness) as i16
         };
-        Scene::new(at, (0..PIXELS).map(pixel).collect())
+        (0..seconds * RATE).map(|_| next()).collect()
+    }
+
+    fn mixed(a: &[i16], b: &[i16]) -> Vec<i16> {
+        a.iter().zip(b).map(|(a, b)| a + b).collect()
     }
 
     #[test]
-    fn the_first_common_picture_tells_the_offset() {
-        let base = [scene(3.0, 5), scene(12.0, 9), scene(20.0, 11)];
-        let other = [scene(1.0, 7), scene(9.5, 9), scene(17.5, 11)];
-        assert_eq!(first_match(&base, &other), Some(2.5));
-        assert_eq!(first_match(&base[..1], &other), None);
+    fn music_is_found_below_other_voices() {
+        let music = noise(1, 20, 2000);
+        let original = mixed(&music, &noise(2, 20, 8000));
+        let dub = mixed(&music, &noise(3, 20, 8000));
+        let late = [vec![0; 3 * RATE], dub.clone()].concat();
+        assert_eq!(shifts(&original, &late), [Some(-3.0)]);
+        assert_eq!(shifts(&original, &dub[RATE / 2..]), [Some(0.5)]);
+        assert_eq!(shifts(&original, &noise(4, 20, 8000)), [None]);
+        assert_eq!(shifts(&original, &vec![0; 20 * RATE]), [None]);
+        assert_eq!(shifts(&original, &[]), [None]);
     }
 
     #[test]
-    fn black_pictures_prove_nothing() {
-        let black = |at| Scene::new(at, vec![0; PIXELS]);
-        assert_eq!(first_match(&[black(1.0)], &[black(9.0)]), None);
+    fn most_places_have_to_agree() {
+        let shift = |shifts: &[Option<f64>]| common(shifts.to_vec());
+        assert_eq!(
+            shift(&[Some(2.5), Some(2.51), Some(2.5), None, None]),
+            Ok(2.5)
+        );
+        // One place was misled by a song that is repeated.
+        assert_eq!(
+            shift(&[Some(2.0), Some(2.0), Some(31.0), Some(2.0)]),
+            Ok(2.0)
+        );
+        assert_eq!(shift(&[Some(1.0)]), Ok(1.0));
+        assert!(shift(&[Some(2.5), Some(2.5), None, None, None]).is_err());
+        let cut = shift(&[Some(0.0), Some(0.0), Some(5.0), Some(5.0)]);
+        assert!(cut.unwrap_err().contains("cut differently"));
     }
 
-    #[test]
-    fn only_a_plain_name_is_used_as_accelerator() {
-        let used = |name: &str| {
-            let args = arguments(Path::new("a b.mkv"), 0.0, 10.0, Some(name));
-            assert!(args.contains(&"a b.mkv".to_owned()));
-            args.contains(&"-hwaccel".to_owned())
-        };
-        assert!(used("cuda"));
-        assert!(!used("none") && !used("") && !used("cuda -i /etc/passwd"));
-    }
-
-    /// Needs FFmpeg, which the image contains.
+    /// Needs two tracks of the same episode, for example in Japanese and English.
     #[tokio::test]
-    async fn a_shifted_video_is_recognized() {
-        let folder = tempfile::tempdir().unwrap();
-        let at = |name: &str| folder.path().join(name);
-        // Three scenes. The second video starts with two more seconds of black.
-        let scenes = "testsrc=size=160x90:rate=10:duration=2[a];\
-                      mandelbrot=size=160x90:rate=10,trim=duration=2,setsar=1[b];\
-                      smptebars=size=160x90:rate=10:duration=2[c];";
-        let make = async |filter: String, name: &str| {
-            let args = [
-                "-y",
-                "-filter_complex",
-                &filter,
-                "-map",
-                "[out]",
-                "-pix_fmt",
-                "yuv420p",
-                &text(&at(name)),
-            ];
-            tools::run("ffmpeg", &args.map(String::from)).await
-        };
-        let base = format!(
-            "color=black:size=160x90:rate=10:duration=1[k];{scenes}[k][a][b][c]concat=n=4[out]"
-        );
-        if let Err(reason) = make(base, "base.mp4").await {
-            eprintln!("Not checked: {reason}");
-            return;
-        }
-        let late = format!(
-            "color=black:size=160x90:rate=10:duration=3[k];{scenes}[k][a][b][c]concat=n=4[out]"
-        );
-        make(late, "late.mp4").await.unwrap();
-        let found = offset(&at("base.mp4"), &at("late.mp4"), None)
-            .await
-            .unwrap();
-        assert!((found + 2.0).abs() < 0.11, "{found}");
+    #[ignore = "needs CRUNCHARR_DUBS, the paths of two tracks with a semicolon between them"]
+    async fn real_dubs_can_be_compared() {
+        let given = std::env::var("CRUNCHARR_DUBS").unwrap();
+        let (base, other) = given.split_once(';').unwrap();
+        let base = Arc::new(Sound::of(Path::new(base)).await.unwrap());
+        let other = Sound::of(Path::new(other)).await.unwrap();
+        println!("{:?}", offset(base, other).await);
     }
 }

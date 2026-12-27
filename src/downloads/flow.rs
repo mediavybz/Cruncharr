@@ -101,12 +101,18 @@ impl Downloads {
             };
             making.make().await?
         };
-        report.doing(100.0, "Complete");
+        report.doing(
+            100.0,
+            match made.is_old {
+                true => "Already downloaded",
+                false => "Complete",
+            },
+        );
         self.finish(&mut episode, &settings, &made).await?;
         Ok(Finished {
             episode,
             path: Some(made.path),
-            is_old: false,
+            is_old: made.is_old,
         })
     }
 
@@ -258,7 +264,7 @@ impl Downloads {
         }
     }
 
-    /// Tells History, Sonarr and Crunchyroll about a new file.
+    /// Tells History, Sonarr and Crunchyroll about a file they do not know yet.
     async fn finish(
         self: &Arc<Self>,
         episode: &mut Episode,
@@ -266,7 +272,7 @@ impl Downloads {
         made: &Made,
     ) -> Result<(), Failed> {
         if settings.history.enabled {
-            if let Err(reason) = self.record(episode, settings, made) {
+            if let Err(reason) = self.record(episode, made) {
                 tracing::warn!("{} is not recorded in History: {reason}", episode.id);
             }
         }
@@ -278,7 +284,7 @@ impl Downloads {
             // The next try finds the file and only registers it.
             registered.await.map_err(Failed::for_now)?;
         }
-        if settings.crunchyroll.mark_as_watched {
+        if settings.crunchyroll.mark_as_watched && !made.is_old {
             if let Err(failure) = self.catalog.mark_watched(&episode.id).await {
                 tracing::warn!("{} is not marked as watched: {failure}", episode.id);
             }
@@ -305,17 +311,16 @@ impl Downloads {
         is_due
     }
 
-    fn record(&self, episode: &mut Episode, settings: &Config, made: &Made) -> Result<(), String> {
-        let mut dubs = made.dubs.clone();
-        if dubs.is_empty() {
-            dubs = choice::requested_dubs(episode, &settings.download);
-        }
+    fn record(&self, episode: &mut Episode, made: &Made) -> Result<(), String> {
         let languages = Languages {
-            dubs: &dubs,
+            dubs: &made.dubs,
             subs: &made.subs,
         };
         let noted = self.note_in_history(episode, languages);
-        let size = std::fs::metadata(&made.path).map_or(0, |file| file.len());
+        let file = std::fs::metadata(&made.path).ok();
+        let written = file.as_ref().and_then(|file| file.modified().ok());
+        // A file without sound belongs to the version that its video comes from.
+        let first_dub = made.dubs.first().unwrap_or(&episode.audio_locale);
         self.history.add_download(history::Download {
             episode_id: episode.id.clone(),
             series_id: episode.series_id.clone().unwrap_or_default(),
@@ -324,16 +329,21 @@ impl Downloads {
             season_number: episode.season_number,
             episode_number: episode.episode_number,
             episode: episode.episode.clone(),
-            audio_language: dubs[0].clone(),
-            audio_languages: dubs,
+            audio_language: first_dub.clone(),
+            audio_languages: made.dubs.clone(),
             subtitle_languages: made.subs.clone(),
-            downloaded_at: Utc::now(),
+            downloaded_at: match (made.is_old, written) {
+                (true, Some(written)) => written.into(),
+                _ => Utc::now(),
+            },
             output_path: made.path.to_string_lossy().into_owned(),
-            file_size_bytes: size as i64,
+            file_size_bytes: file.map_or(0, |file| file.len()) as i64,
         })?;
         noted
     }
 
+    /// Marks an episode as downloaded where History lists it. That is under its original version,
+    /// which stands for the dubs too.
     fn note_in_history(&self, episode: &mut Episode, languages: Languages) -> Result<(), String> {
         let is_missing = |id: &Option<String>| id.as_ref().is_none_or(|id| id.trim().is_empty());
         if is_missing(&episode.series_id) {
@@ -345,14 +355,36 @@ impl Downloads {
         if is_missing(&episode.season_id) {
             episode.season_id = Some(format!("{series}|S{}", episode.season_number));
         }
-        self.history.update(std::slice::from_ref(episode))?;
+        let mut listed = as_original(episode);
+        let mut season = self.history.season_of(&series, &listed.id)?;
+        if season.is_none() {
+            if self.history.season_of(&series, &episode.id)?.is_some() {
+                listed = episode.clone();
+            }
+            self.history.update(std::slice::from_ref(&listed))?;
+            season = listed.season_id;
+        }
         let place = Place {
             series: &series,
-            season: episode.season_id.as_deref().unwrap_or_default(),
-            episode: &episode.id,
+            season: season.as_deref().unwrap_or_default(),
+            episode: &listed.id,
         };
         self.history.mark_downloaded(place, Some(languages))
     }
+}
+
+/// The episode with the ids of its version in the original language.
+fn as_original(episode: &Episode) -> Episode {
+    let mut versions = episode.versions.iter().flatten();
+    let original = versions.find(|version| version.original && !version.guid.is_empty());
+    let mut listed = episode.clone();
+    if let Some(original) = original {
+        listed.id = choice::without_prefix(&original.guid).to_owned();
+        if !original.season_guid.is_empty() {
+            listed.season_id = Some(original.season_guid.clone());
+        }
+    }
+    listed
 }
 
 fn old(episode: Episode, path: Option<PathBuf>) -> Finished {

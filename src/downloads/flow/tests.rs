@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
 use serde_json::json;
 
 use super::super::fetch::{Fetching, Order, Tracks};
@@ -5,6 +7,7 @@ use super::super::mux::{AudioFile, VideoFile};
 use super::super::subtitles::Subtitle;
 use super::super::{tools, MemoryBudget, News};
 use super::*;
+use crate::catalog::EpisodeVersion;
 use crate::config::Config;
 use crate::sonarr::Identities;
 use crate::test_support::crunchyroll::{season, FakeCrunchyroll, Show};
@@ -16,20 +19,60 @@ const EPISODES: [(&str, &str); 2] = [
     ("E2", "An Adventure with Character 2"),
 ];
 
+type Trouble = fn(&mut Tracks);
+
 /// Gives one video and a dub in each language, made by FFmpeg if there is one.
 struct FakeFetcher {
     has_ffmpeg: bool,
     orders: Arc<Mutex<Vec<Order>>>,
+    loaded: Arc<AtomicUsize>,
+    /// What goes wrong with the tracks.
+    trouble: Arc<Mutex<Trouble>>,
+}
+
+/// One second that every version of FFmpeg can read: grey pictures or silence.
+fn plain_track(name: &str) -> Vec<u8> {
+    if name.starts_with("video") {
+        let picture = [b"FRAME\n".as_slice(), &[128; 64 * 36 * 3 / 2]].concat();
+        let header = b"YUV4MPEG2 W64 H36 F10:1 Ip A1:1 C420jpeg\n".to_vec();
+        return [header, picture.repeat(10)].concat();
+    }
+    const RATE: u32 = 8000;
+    let data = [128].repeat(RATE as usize);
+    let format = [1u16, 1].map(u16::to_le_bytes).concat();
+    let speed = [RATE, RATE].map(u32::to_le_bytes).concat();
+    let sample = [1u16, 8].map(u16::to_le_bytes).concat();
+    let size = (36 + RATE).to_le_bytes();
+    let chunks: [&[u8]; 9] = [
+        b"RIFF",
+        &size,
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+        &format,
+        &speed,
+        &sample,
+        b"data",
+        &RATE.to_le_bytes(),
+    ];
+    [chunks.concat(), data].concat()
 }
 
 impl Fetcher for FakeFetcher {
     fn fetch(&self, order: Order, _: Report) -> Fetching<'_> {
         self.orders.lock().unwrap().push(order.clone());
         Box::pin(async move {
+            let video = tools::Probe {
+                width: 64,
+                height: 36,
+                ..tools::Probe::default()
+            };
+            order.chosen.send(video).unwrap();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            self.loaded.fetch_add(1, Relaxed);
             let make = async |name: &str, source: &str| {
                 let path = order.folder.join(name);
                 if !self.has_ffmpeg {
-                    std::fs::write(&path, name).unwrap();
+                    std::fs::write(&path, plain_track(name)).unwrap();
                     return path;
                 }
                 let path_text = tools::text(&path);
@@ -38,7 +81,8 @@ impl Fetcher for FakeFetcher {
                 path
             };
             let mut audio = Vec::new();
-            for locale in [&["ja-JP".to_owned()], order.further_dubs.as_slice()].concat() {
+            let first = [order.episode.audio_locale.clone()];
+            for locale in [first.as_slice(), &order.further_dubs].concat() {
                 audio.push(AudioFile {
                     path: make(&format!("audio_{locale}.m4a"), "sine=440").await,
                     locale,
@@ -46,7 +90,7 @@ impl Fetcher for FakeFetcher {
                 });
             }
             let video = make("video.mp4", "testsrc=size=64x36:rate=10").await;
-            Ok(Tracks {
+            let mut tracks = Tracks {
                 videos: vec![VideoFile {
                     path: video,
                     locale: "ja-JP".into(),
@@ -59,8 +103,9 @@ impl Fetcher for FakeFetcher {
                     audio_locale: Some("ja-JP".into()),
                     ..Subtitle::default()
                 }],
-                ..Tracks::default()
-            })
+            };
+            self.trouble.lock().unwrap()(&mut tracks);
+            Ok(tracks)
         })
     }
 }
@@ -70,6 +115,8 @@ struct Fixture {
     crunchyroll: FakeCrunchyroll,
     sonarr: FakeSonarr,
     orders: Arc<Mutex<Vec<Order>>>,
+    loaded: Arc<AtomicUsize>,
+    trouble: Arc<Mutex<Trouble>>,
     app: Arc<Downloads>,
 }
 
@@ -136,6 +183,8 @@ fn open(has_ffmpeg: bool, change: impl FnOnce(&mut Config)) -> Fixture {
         history.clone(),
     );
     let orders = Arc::new(Mutex::new(Vec::new()));
+    let loaded = Arc::new(AtomicUsize::new(0));
+    let trouble: Arc<Mutex<Trouble>> = Arc::new(Mutex::new(|_| {}));
     let app = Downloads {
         http: service.http(),
         session,
@@ -148,6 +197,8 @@ fn open(has_ffmpeg: bool, change: impl FnOnce(&mut Config)) -> Fixture {
         fetcher: Box::new(FakeFetcher {
             has_ffmpeg,
             orders: orders.clone(),
+            loaded: loaded.clone(),
+            trouble: trouble.clone(),
         }),
         refreshed: Mutex::default(),
         config,
@@ -157,6 +208,8 @@ fn open(has_ffmpeg: bool, change: impl FnOnce(&mut Config)) -> Fixture {
         crunchyroll,
         sonarr,
         orders,
+        loaded,
+        trouble,
         app: Arc::new(app),
     }
 }
@@ -428,6 +481,50 @@ async fn a_download_that_is_there_already_is_not_repeated() {
 }
 
 #[tokio::test]
+async fn a_dub_is_noted_at_the_episode_that_history_lists() {
+    let version = |guid: &str, original| EpisodeVersion {
+        guid: guid.into(),
+        original,
+        season_guid: format!("SEASON-{guid}"),
+        ..EpisodeVersion::default()
+    };
+    let dub = Episode {
+        series_id: Some("SHOW".into()),
+        season_id: Some("SEASON-DUB".into()),
+        versions: Some(vec![version("DUB", false), version("episode:E1", true)]),
+        ..queued("DUB")
+    };
+    let known = async |is_loaded: bool| {
+        let fixture = fixture(|_| {});
+        let history = &fixture.app.history;
+        if is_loaded {
+            history.refresh("SHOW", None).await.unwrap();
+        }
+        let languages = Languages {
+            dubs: &["en-US".to_owned()],
+            subs: &[],
+        };
+        let noted = fixture.app.note_in_history(&mut dub.clone(), languages);
+        noted.unwrap();
+        let show = history.show("SHOW").unwrap().unwrap();
+        let seasons = show.seasons.iter().flat_map(|season| {
+            let episodes = season.episodes.iter();
+            episodes.map(|e| (season.id.clone(), e.id.clone(), e.was_downloaded))
+        });
+        seasons.collect::<Vec<_>>()
+    };
+    let listed = |season: &str, id: &str, is_there| (season.to_owned(), id.to_owned(), is_there);
+    assert_eq!(
+        known(true).await,
+        [listed("S1", "E1", true), listed("S1", "E2", false)]
+    );
+    assert_eq!(
+        known(false).await,
+        [listed("SEASON-episode:E1", "E1", true)]
+    );
+}
+
+#[tokio::test]
 async fn an_unknown_file_is_never_overwritten() {
     let fixture = open(false, |config| {
         config.download.skip_muxing = false;
@@ -448,6 +545,108 @@ async fn an_unknown_file_is_never_overwritten() {
     assert!(!failed.may_work_later);
     assert_eq!(fixture.fetched(), 0);
     assert_eq!(fixture.files().len(), 1);
+}
+
+#[tokio::test]
+async fn a_file_that_only_history_does_not_know_is_accepted_before_anything_is_loaded() {
+    if !has_ffmpeg().await {
+        return;
+    }
+    let fixture = open(true, |config| {
+        config.download.soft_subs = vec!["en-US".into()];
+        config.crunchyroll.mark_as_watched = true;
+    });
+    let path = fixture.download(queued("E1")).await.unwrap().path;
+    fixture.app.history.remove("SHOW").unwrap();
+    let watched = |path: &String| path.contains("mark_as_watched");
+    let watched = || {
+        fixture
+            .service
+            .paths()
+            .iter()
+            .filter(|path| watched(path))
+            .count()
+    };
+    assert_eq!((fixture.loaded.load(Relaxed), watched()), (1, 1));
+
+    let again = fixture.download(queued("E1")).await.unwrap();
+    assert!(again.is_old && again.path == path);
+    assert_eq!((fixture.loaded.load(Relaxed), watched()), (1, 1));
+    let downloads = fixture.app.history.downloads(0, 9).unwrap();
+    assert_eq!(downloads[0].audio_languages, ["ja-JP"]);
+    assert_eq!(downloads[0].subtitle_languages, ["en-US"]);
+    let show = fixture.app.history.show("SHOW").unwrap().unwrap();
+    assert!(show.episodes().any(|e| e.id == "E1" && e.was_downloaded));
+
+    let with_dub = Episode {
+        selected_dubs: Some(vec!["ja-JP".into(), "en-US".into()]),
+        ..queued("E1")
+    };
+    let failed = fixture.download(with_dub).await.unwrap_err();
+    assert!(
+        failed.reason.contains("it has no English audio."),
+        "{failed:?}"
+    );
+    assert!(!failed.may_work_later);
+    assert_eq!(fixture.loaded.load(Relaxed), 1);
+}
+
+#[tokio::test]
+async fn tracks_that_nobody_can_watch_do_not_become_a_file() {
+    let fixture = fixture(|_| {});
+    let troubles: [(Trouble, &str); 3] = [
+        (|tracks| tracks.videos.clear(), "sent no video"),
+        (|tracks| tracks.audio.clear(), "sent no Japanese audio"),
+        (
+            |tracks| tracks.audio[0].locale = "en-US".into(),
+            "sent no Japanese audio",
+        ),
+    ];
+    for (trouble, reason) in troubles {
+        *fixture.trouble.lock().unwrap() = trouble;
+        let failed = fixture.download(queued("E1")).await.unwrap_err();
+        assert!(failed.reason.contains(reason), "{failed:?}");
+        assert!(failed.may_work_later);
+    }
+    if has_ffmpeg().await {
+        *fixture.trouble.lock().unwrap() =
+            |tracks| std::fs::write(&tracks.videos[0].path, "still encrypted").unwrap();
+        let failed = fixture.download(queued("E1")).await.unwrap_err();
+        assert!(failed.reason.contains("cannot be played"), "{failed:?}");
+    }
+    assert!(fixture.files().is_empty());
+}
+
+#[tokio::test]
+async fn an_episode_can_be_downloaded_without_its_sound() {
+    let fixture = fixture(|config| config.download.no_audio = true);
+    *fixture.trouble.lock().unwrap() = |tracks| tracks.audio.clear();
+    assert!(!fixture.download(queued("E1")).await.unwrap().is_old);
+    let downloads = fixture.app.history.downloads(0, 9).unwrap();
+    assert_eq!(downloads[0].audio_language, "ja-JP");
+    assert!(downloads[0].audio_languages.is_empty());
+    assert!(fixture.download(queued("E1")).await.unwrap().is_old);
+}
+
+#[tokio::test]
+async fn a_download_that_is_stopped_while_it_is_muxed_leaves_nothing() {
+    if !has_ffmpeg().await {
+        return;
+    }
+    let fixture = open(true, |_| {});
+    let muxes = Arc::new(tokio::sync::Notify::new());
+    let seen = muxes.clone();
+    let report = Report::new(move |news| {
+        if matches!(news, News::Step(step) if step.doing.starts_with("Muxing")) {
+            seen.notify_one();
+        }
+    });
+    tokio::select! {
+        result = fixture.app.clone().download(queued("E1"), report) => panic!("{result:?}"),
+        () = muxes.notified() => {}
+    }
+    assert!(fixture.files().is_empty());
+    assert!(fixture.app.history.downloads(0, 9).unwrap().is_empty());
 }
 
 #[tokio::test]

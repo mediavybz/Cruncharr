@@ -1,9 +1,11 @@
 //! Chooses subtitles, tidies them up and turns closed captions into styled subtitles.
 
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use regex::Regex;
 use serde::Deserialize;
@@ -12,10 +14,15 @@ use crate::config::Download;
 use crate::http::{outside, send, Http};
 use crate::languages;
 
+const SCRIPT_INFO: &str = "[Script Info]";
+const ATTEMPTS: u32 = 3;
+const BETWEEN_ATTEMPTS: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 2 });
+
 /// A subtitle track that can be downloaded.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Subtitle {
+    #[serde(deserialize_with = "languages::code")]
     pub locale: String,
     pub address: String,
     /// `ass` or `vtt`.
@@ -53,15 +60,17 @@ pub struct SubtitleFile {
     pub is_signs: bool,
 }
 
-/// Downloads the wanted tracks into a folder. A track that cannot be loaded is left out.
+/// Downloads the wanted tracks into a folder. A track that cannot be loaded is left out, but it is
+/// a failure if none can.
 pub async fn load(
     http: &Http,
     available: &[Subtitle],
     languages: &[String],
     settings: &Download,
     folder: &Path,
-) -> Vec<SubtitleFile> {
+) -> Result<Vec<SubtitleFile>, String> {
     let mut files = Vec::new();
+    let mut last_problem = None;
     let mut known = HashSet::new();
     for subtitle in available {
         let kind = (
@@ -75,11 +84,11 @@ pub async fn load(
         {
             continue;
         }
-        let text = match send(http.get(&outside(&subtitle.address))).await {
-            Ok(reply) if !reply.text.is_empty() => reply.text,
-            Ok(_) => continue,
-            Err(failure) => {
-                tracing::warn!("Subtitle {} is left out: {failure}", subtitle.locale);
+        let text = match text_of(http, subtitle).await {
+            Ok(text) => text,
+            Err(reason) => {
+                tracing::warn!("Subtitle {} is left out: {reason}", subtitle.locale);
+                last_problem = Some(reason);
                 continue;
             }
         };
@@ -101,6 +110,7 @@ pub async fn load(
         let path = folder.join(format!("{name}.{extension}"));
         if let Err(error) = tokio::fs::write(&path, text).await {
             tracing::warn!("Subtitle {} is left out: {error}", subtitle.locale);
+            last_problem = Some(error.to_string());
             continue;
         }
         known.insert(kind);
@@ -111,7 +121,28 @@ pub async fn load(
             is_signs: subtitle.is_signs(),
         });
     }
-    files
+    match last_problem {
+        Some(reason) if files.is_empty() => {
+            Err(format!("No subtitles could be downloaded: {reason}"))
+        }
+        _ => Ok(files),
+    }
+}
+
+async fn text_of(http: &Http, subtitle: &Subtitle) -> Result<String, String> {
+    let mut attempt = 1;
+    loop {
+        let problem = match send(http.get(&outside(&subtitle.address))).await {
+            Ok(reply) if !reply.text.trim().is_empty() => return Ok(reply.text),
+            Ok(_) => "the file is empty".to_owned(),
+            Err(failure) => failure.to_string(),
+        };
+        if attempt == ATTEMPTS {
+            return Err(problem);
+        }
+        tokio::time::sleep(BETWEEN_ATTEMPTS * attempt).await;
+        attempt += 1;
+    }
 }
 
 /// The line that says whether borders grow with the picture, unless the player decides.
@@ -134,10 +165,16 @@ fn tidy(text: &str, locale: &str, settings: &Download) -> String {
     let repairs = is_converted && settings.fix_ccc_subtitles;
     let mut lines: Vec<String> = Vec::new();
     let mut is_garbage = false;
+    // Where the values of the header are, by name.
+    let mut header = HashMap::new();
+    let mut is_header = false;
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with('[') || trimmed.is_empty() {
             is_garbage = trimmed.eq_ignore_ascii_case("[Aegisub Project Garbage]");
+        }
+        if trimmed.starts_with('[') {
+            is_header = trimmed.eq_ignore_ascii_case(SCRIPT_INFO);
         }
         let name = trimmed.split(':').next().unwrap_or_default();
         let is_useless = trimmed.starts_with(';')
@@ -146,6 +183,16 @@ fn tidy(text: &str, locale: &str, settings: &Download) -> String {
         let is_repeated_gap = trimmed.is_empty() && lines.last().is_none_or(String::is_empty);
         if is_garbage || is_useless || is_repeated_gap {
             continue;
+        }
+        if is_header && trimmed.contains(':') {
+            match header.entry(name.to_lowercase()) {
+                // Players go by the last value.
+                Entry::Occupied(known) => {
+                    lines[*known.get()] = line.to_owned();
+                    continue;
+                }
+                Entry::Vacant(new) => _ = new.insert(lines.len()),
+            }
         }
         lines.push(match repairs {
             true => repair(line, locale),
@@ -261,10 +308,9 @@ fn set_script_info(lines: &mut Vec<String>, required: &[&str]) {
     if required.is_empty() {
         return;
     }
-    const SECTION: &str = "[Script Info]";
-    let is_start = |line: &String| line.trim().eq_ignore_ascii_case(SECTION);
+    let is_start = |line: &String| line.trim().eq_ignore_ascii_case(SCRIPT_INFO);
     let start = lines.iter().position(is_start).unwrap_or_else(|| {
-        lines.insert(0, SECTION.into());
+        lines.insert(0, SCRIPT_INFO.into());
         0
     });
     let name = |line: &str| {
@@ -367,6 +413,8 @@ fn with_ass_marks(line: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use super::*;
     use crate::test_support::{Answer, StandIn};
 
@@ -412,6 +460,7 @@ mod tests {
         let names = async |settings: &Download, wanted: &[String]| {
             let folder = service.dir.path();
             let files = load(&http, &available, wanted, settings, folder).await;
+            let files = files.unwrap();
             let names = files.iter().map(|file| {
                 assert!(file.path.is_file());
                 file.path
@@ -439,6 +488,47 @@ mod tests {
                 "sub_en-US_3.ass",
                 "sub_fr-FR.ass",
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_download_without_any_of_its_subtitles_fails() {
+        let answers = Arc::new(Mutex::new(vec![Answer::ok("Late"), Answer::ok(" \n")]));
+        let service = StandIn::new(move |request| match request.path.as_str() {
+            "/en-US" => answers
+                .lock()
+                .unwrap()
+                .pop()
+                .unwrap_or_else(Answer::missing),
+            _ => Answer::missing(),
+        });
+        let http = service.http();
+        let folder = service.dir.path();
+        let available = [
+            subtitle("en-US", Some("ja-JP"), false),
+            subtitle("de-DE", Some("ja-JP"), false),
+        ];
+        let load = async |wanted: &str| {
+            load(&http, &available, &[wanted.to_owned()], &settings(), folder).await
+        };
+        assert_eq!(
+            load("en-US").await.unwrap().len(),
+            1,
+            "after an empty answer"
+        );
+        let reason = load("de-DE").await.unwrap_err();
+        assert!(reason.starts_with("No subtitles could be downloaded"));
+        assert_eq!(load("fr-FR").await, Ok(Vec::new()), "there are none");
+    }
+
+    #[test]
+    fn a_header_has_every_value_once() {
+        let text = "[Script Info]\nPlayResX: 1\nTitle: x\nplayresx: 640\n\n\
+                    [Events]\nDialogue: 1\nDialogue: 2";
+        assert_eq!(
+            tidy(text, "en-US", &settings()),
+            "[Script Info]\r\nplayresx: 640\r\nTitle: x\r\n\r\n\
+             [Events]\r\nDialogue: 1\r\nDialogue: 2"
         );
     }
 

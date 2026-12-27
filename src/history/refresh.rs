@@ -158,9 +158,10 @@ fn apply(
     merge_repeated(show);
     if removes_missing {
         remove_unavailable(show);
-        let number = |season: &Season| season.number.trim().parse().unwrap_or(f64::MAX);
-        show.seasons.sort_by(|a, b| number(a).total_cmp(&number(b)));
     }
+    // A season that Crunchyroll added later may belong before the known ones.
+    let number = |season: &Season| season.number.trim().parse().unwrap_or(f64::MAX);
+    show.seasons.sort_by(|a, b| number(a).total_cmp(&number(b)));
     shows.retain(|show| show.id != *id || !show.seasons.is_empty());
 }
 

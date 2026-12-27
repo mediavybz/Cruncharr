@@ -33,6 +33,7 @@ public class Languages
         new(){ CrLocale = "zh-TW", Locale = "zh-TW", Code = "chi", Name = "Chinese (Taiwan)" },
         new(){ CrLocale = "ko-KR", Locale = "ko", Code = "kor", Name = "Korean" },
         new(){ CrLocale = "th-TH", Locale = "th-TH", Code = "tha", Name = "Thai", Language = "ไทย" },
+        new(){ CrLocale = "tl-PH", Locale = "tl-PH", Code = "fil", Name = "Filipino" },
     };
 
     public static readonly LanguageItem DEFAULT_lang = new LanguageItem
@@ -80,6 +81,8 @@ public class Languages
     public static string FixLanguageTag(string tag)
     {
         tag = tag ?? "und";
+        // Crunchyroll has two codes for Latin American Spanish.
+        if (tag.Equals("es-LA", StringComparison.OrdinalIgnoreCase)) return "es-419";
 
         var match = Regex.Match(tag, @"^(\w{2})-?(\w{2})$");
         if (match.Success)

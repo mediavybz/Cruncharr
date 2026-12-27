@@ -216,11 +216,12 @@ impl Calendar {
         Ok(days.map(|date| day(date, &released, &upcoming)).collect())
     }
 
-    /// What is announced for the rest of today.
-    pub async fn upcoming_today(&self) -> Vec<Entry> {
-        let today = Local::now().date_naive();
+    /// What is announced for the next days and not out yet.
+    pub async fn upcoming(&self) -> Vec<Entry> {
+        let now = Local::now();
         let announced = self.announced().await;
-        let mut entries: Vec<_> = on(today, &announced).cloned().collect();
+        let to_come = announced.iter().filter(|entry| entry.air_date > now);
+        let mut entries: Vec<_> = to_come.cloned().collect();
         entries.sort_by_key(|entry| entry.air_date);
         entries
     }

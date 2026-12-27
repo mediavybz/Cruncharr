@@ -45,6 +45,14 @@ public class StreamError
         return Error?.Contains("4294") == true || RawJson?.Contains("4294") == true;
     }
 
+    /// <summary>
+    /// Whether Crunchyroll wants fewer requests. A server in front of it says so with the plain
+    /// status 429 and a text that is not its own error format.
+    /// </summary>
+    public static bool IsRateLimited(string httpError, StreamError? error) =>
+        error?.IsTooManyActiveStreamsError() != true &&
+        (error?.IsPlaybackRateLimitError() == true || httpError.Contains("429"));
+
     public bool IsMaturityRatingError()
     {
         return Error?.Contains("Account maturity rating is lower than video rating") == true ||

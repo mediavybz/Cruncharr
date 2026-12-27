@@ -3,6 +3,7 @@
 mod chapters;
 mod choice;
 mod encode;
+mod existing;
 mod fetch;
 mod fetch_program;
 mod flow;

@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use super::numbering;
 use crate::catalog::{Episode, EpisodeVersion, Series};
 use crate::json::remove_nulls;
+use crate::languages;
 
 /// Grids show artwork about 150 to 300 pixels wide. This stays sharp on screens with double
 /// resolution at half the size of the largest picture.
@@ -223,7 +224,7 @@ pub struct Version {
 impl From<Version> for EpisodeVersion {
     fn from(version: Version) -> Self {
         Self {
-            audio_locale: version.audio_locale,
+            audio_locale: languages::usual_code(version.audio_locale),
             guid: version.guid,
             media_guid: version.media_guid,
             original: version.original,
@@ -241,6 +242,8 @@ impl From<EpisodeDetail> for Episode {
             .flatten()
             .find(|version| version.original);
         let audio_locale = detail.audio_locale.unwrap_or_else(|| "ja-JP".into());
+        let audio_locale = languages::usual_code(audio_locale);
+        let subtitle_locales = detail.subtitle_locales.into_iter();
         let images = &detail.images;
         Self {
             guid: original.map_or(&detail.id, |version| &version.guid).clone(),
@@ -271,7 +274,7 @@ impl From<EpisodeDetail> for Episode {
                 .versions
                 .map(|versions| versions.into_iter().map(EpisodeVersion::from).collect()),
             duration_ms: detail.duration_ms,
-            subtitle_locales: detail.subtitle_locales,
+            subtitle_locales: subtitle_locales.map(languages::usual_code).collect(),
             ..Self::default()
         }
     }

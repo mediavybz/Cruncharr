@@ -1,3 +1,5 @@
+use serde_json::json;
+
 use super::*;
 use crate::config::Config;
 use crate::history;
@@ -185,6 +187,26 @@ async fn announcements_are_added_only_when_they_are_wanted() {
     let week = calendar.week(last_day, "en-US", false).await.unwrap();
     assert_eq!(titles(&week), ["Example Season 1"]);
     assert_eq!(service.seen().len(), requests);
+}
+
+#[tokio::test]
+async fn everything_that_is_still_to_come_is_upcoming() {
+    let hours = |hours: i64| (Utc::now() + chrono::Duration::hours(hours)).timestamp();
+    let schedule = [
+        ("Next week", hours(150)),
+        ("Over", hours(-1)),
+        ("Soon", hours(1)),
+    ];
+    let airing = schedule.map(|(title, at)| {
+        json!({"episode": 2, "airingAt": at, "media": {"title": {"english": title}, "externalLinks":
+            [{"site": "Crunchyroll", "url": format!("https://www.crunchyroll.com/series/{at}/x")}]}})
+    });
+    let answer = json!({"data": {"Page": {"pageInfo": {"hasNextPage": false},
+        "airingSchedules": airing}}});
+    let service = StandIn::new(move |_| Answer::ok(answer.to_string()));
+    let upcoming = calendar(&service).upcoming().await;
+    let titles: Vec<_> = upcoming.iter().map(|entry| &entry.series_title).collect();
+    assert_eq!(titles, ["Soon", "Next week"]);
 }
 
 #[tokio::test]

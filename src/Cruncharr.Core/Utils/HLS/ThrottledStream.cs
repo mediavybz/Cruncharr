@@ -1,197 +1,64 @@
 namespace Cruncharr.Core.Utils.HLS;
 
-public class GlobalThrottler
+/// <summary>Spreads what all connections of this program receive evenly over time.</summary>
+internal sealed class Pacer
 {
-    private static GlobalThrottler? _instance;
-    private static readonly object _lock = new object();
-    private long _totalBytesRead;
-    private DateTime _lastReadTime;
-    private int _downloadSpeedLimit;
+    private readonly object _lock = new();
+    private DateTime _free;
 
-    private GlobalThrottler()
-    {
-        _totalBytesRead = 0;
-        _lastReadTime = DateTime.Now;
-        _downloadSpeedLimit = 0;
-    }
-
-    public static GlobalThrottler Instance()
-    {
-        if (_instance == null)
-        {
-            lock (_lock)
-            {
-                if (_instance == null)
-                {
-                    _instance = new GlobalThrottler();
-                }
-            }
-        }
-
-        return _instance;
-    }
-
-    public void SetSpeedLimit(int limitKbPerSecond)
+    /// <summary>How long to wait after receiving these bytes to stay within the limit.</summary>
+    public TimeSpan Reserve(int bytes, int limitKbPerSecond, DateTime now)
     {
         lock (_lock)
         {
-            _downloadSpeedLimit = limitKbPerSecond;
-        }
-    }
-
-    public void Throttle(int bytesRead)
-    {
-        int limit;
-        lock (_lock)
-        {
-            limit = _downloadSpeedLimit;
-        }
-
-        if (limit == 0) return;
-
-        lock (_lock)
-        {
-            _totalBytesRead += bytesRead;
-            if (_totalBytesRead >= ((limit * 1024) / 10))
-            {
-                var timeElapsed = DateTime.Now - _lastReadTime;
-                if (timeElapsed.TotalMilliseconds < 100)
-                {
-                    // Use SpinWait for short delays to avoid thread pool starvation in async paths
-                    var delayMs = 100 - (int)timeElapsed.TotalMilliseconds;
-                    if (delayMs > 30)
-                    {
-                        // For longer delays, use Thread.Sleep but release the lock first
-                        Monitor.Exit(_lock);
-                        try
-                        {
-                            Thread.Sleep(delayMs);
-                        }
-                        finally
-                        {
-                            Monitor.Enter(_lock);
-                        }
-                    }
-                    else
-                    {
-                        Thread.SpinWait(100 * delayMs);
-                    }
-                }
-
-                _totalBytesRead = 0;
-                _lastReadTime = DateTime.Now;
-            }
-        }
-    }
-
-    public async Task ThrottleAsync(int bytesRead, CancellationToken cancellationToken = default)
-    {
-        int limit;
-        lock (_lock)
-        {
-            limit = _downloadSpeedLimit;
-        }
-
-        if (limit == 0) return;
-
-        long totalBytes;
-        DateTime lastRead;
-        lock (_lock)
-        {
-            _totalBytesRead += bytesRead;
-            totalBytes = _totalBytesRead;
-            lastRead = _lastReadTime;
-        }
-
-        if (totalBytes >= ((limit * 1024) / 10))
-        {
-            var timeElapsed = DateTime.Now - lastRead;
-            if (timeElapsed.TotalMilliseconds < 100)
-            {
-                var delayMs = 100 - (int)timeElapsed.TotalMilliseconds;
-                await Task.Delay(delayMs, cancellationToken);
-            }
-
-            lock (_lock)
-            {
-                _totalBytesRead = 0;
-                _lastReadTime = DateTime.Now;
-            }
+            if (_free < now) _free = now;
+            _free += TimeSpan.FromSeconds(bytes / (limitKbPerSecond * 1024.0));
+            return _free - now;
         }
     }
 }
 
-public class ThrottledStream : Stream
+/// <summary>Reads another stream no faster than the limit, which all of these share.</summary>
+public class ThrottledStream(Stream baseStream, int limitKbPerSecond = 0) : Stream
 {
-    private readonly Stream _baseStream;
-    private readonly GlobalThrottler _throttler;
-    private int _downloadSpeedLimit;
+    private static readonly Pacer Pacer = new();
 
-    public ThrottledStream(Stream baseStream, int downloadSpeedLimit = 0)
-    {
-        _baseStream = baseStream ?? throw new ArgumentNullException(nameof(baseStream));
-        _throttler = GlobalThrottler.Instance();
-        _downloadSpeedLimit = downloadSpeedLimit;
-    }
-
-    public override bool CanRead => _baseStream.CanRead;
-    public override bool CanSeek => _baseStream.CanSeek;
-    public override bool CanWrite => _baseStream.CanWrite;
-    public override long Length => _baseStream.Length;
+    public override bool CanRead => baseStream.CanRead;
+    public override bool CanSeek => false;
+    public override bool CanWrite => false;
+    public override long Length => baseStream.Length;
 
     public override long Position
     {
-        get => _baseStream.Position;
-        set => _baseStream.Position = value;
+        get => baseStream.Position;
+        set => throw new NotSupportedException();
     }
-
-    public override void Flush() => _baseStream.Flush();
-
-    public override long Seek(long offset, SeekOrigin origin) => _baseStream.Seek(offset, origin);
-
-    public override void SetLength(long value) => _baseStream.SetLength(value);
-
-    public override void Write(byte[] buffer, int offset, int count) => _baseStream.Write(buffer, offset, count);
 
     public override int Read(byte[] buffer, int offset, int count)
     {
-        int bytesRead;
-        if (_downloadSpeedLimit != 0)
-        {
-            int bytesToRead = Math.Min(count, (_downloadSpeedLimit * 1024) / 10);
-            bytesRead = _baseStream.Read(buffer, offset, bytesToRead);
-            _throttler.Throttle(bytesRead);
-        }
-        else
-        {
-            bytesRead = _baseStream.Read(buffer, offset, count);
-        }
-        return bytesRead;
+        var received = baseStream.Read(buffer, offset, AtOnce(count));
+        if (limitKbPerSecond > 0) Thread.Sleep(Pacer.Reserve(received, limitKbPerSecond, DateTime.UtcNow));
+        return received;
     }
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        int bytesRead;
-        if (_downloadSpeedLimit != 0)
-        {
-            int bytesToRead = Math.Min(buffer.Length, (_downloadSpeedLimit * 1024) / 10);
-            bytesRead = await _baseStream.ReadAsync(buffer.Slice(0, bytesToRead), cancellationToken);
-            await _throttler.ThrottleAsync(bytesRead, cancellationToken);
-        }
-        else
-        {
-            bytesRead = await _baseStream.ReadAsync(buffer, cancellationToken);
-        }
-        return bytesRead;
+        var received = await baseStream.ReadAsync(buffer[..AtOnce(buffer.Length)], cancellationToken);
+        if (limitKbPerSecond > 0) await Task.Delay(Pacer.Reserve(received, limitKbPerSecond, DateTime.UtcNow), cancellationToken);
+        return received;
     }
+
+    // Small portions, so that no connection has to wait so long that it looks stalled.
+    private int AtOnce(int count) => limitKbPerSecond > 0 ? Math.Min(count, Math.Max(1, limitKbPerSecond * 1024 / 10)) : count;
+
+    public override void Flush() => baseStream.Flush();
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override void SetLength(long value) => throw new NotSupportedException();
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
-        {
-            _baseStream.Dispose();
-        }
-
+        if (disposing) baseStream.Dispose();
         base.Dispose(disposing);
     }
 }

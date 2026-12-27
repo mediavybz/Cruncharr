@@ -4,10 +4,14 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use reqwest::header::USER_AGENT;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{self, StreamEndpoint};
 use crate::http::{outside, Http};
+
+/// The server of the version list refuses programs that present themselves as a browser.
+const PLAIN_PROGRAM: &str = "reqwest";
 
 const CURRENT_VERSIONS: [&str; 2] = [
     "https://codeberg.org/YomuLoad/CRD/raw/branch/pages/data.json",
@@ -47,8 +51,8 @@ impl DeviceClient {
     fn android_tv() -> Self {
         Self::new(
             "tv/android_tv",
-            "Basic bWhkc2Z0eWdudXp5eGhwM3dkZnk6dnNkVUctV0NDSGpkREhYMG9XZGpPTDc1VzFOelRkQnU=",
-            "ANDROIDTV/3.75.0_22365 Android/16",
+            "Basic ZWt6OW5zb3RqbHd6MnpnOXZjZ3A6OHhmOVpyV1Fubk1fQW9sREF0MHR6YkVXYy1tZExfcXo=",
+            "ANDROIDTV/3.86.0_29213 Android/16",
             ["Android TV", "Android TV"],
         )
     }
@@ -56,8 +60,8 @@ impl DeviceClient {
     fn android() -> Self {
         Self::new(
             "android/phone",
-            "Basic YnFjaGljMmc3aTJzcnQ5cXU1c2I6NkVKT0tQLXNxU3hEb3RXdVgwZmVnV3pNX2FiTWRNWUo=",
-            "Crunchyroll/3.110.0 Android/16 okhttp/4.12.0",
+            "Basic ajc0dWlyemJ0c3c4Z2xqN3Zvd3M6VEN0Wnd0Q0d0eS10Q08xdmx0THhvejVhR2hnNUd5c2s=",
+            "Crunchyroll/3.129.0-a Android/16 okhttp/4.12.0",
             ["OnePlus CPH2449", "CPH2449"],
         )
     }
@@ -183,7 +187,10 @@ impl Clients {
     pub async fn update(&mut self, http: &Http) {
         tracing::info!("Looking for the current version of the Crunchyroll apps");
         for address in CURRENT_VERSIONS {
-            let found = match http.load(http.get(&outside(address))).await {
+            let request = http
+                .get(&outside(address))
+                .header(USER_AGENT, PLAIN_PROGRAM);
+            let found = match http.load(request).await {
                 Ok(reply) => serde_json::from_str::<Vec<Current>>(&reply.text)
                     .map_err(|error| error.to_string()),
                 Err(failure) => Err(failure.to_string()),
@@ -227,6 +234,7 @@ fn version(text: &str) -> [u32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{Answer, StandIn};
 
     fn current(kind: &str, version: &str, code: &str) -> Current {
         Current {
@@ -258,6 +266,17 @@ mod tests {
         assert_eq!(clients.main.version(), [3, 129, 0]);
     }
 
+    #[tokio::test]
+    async fn the_version_list_is_not_asked_for_by_a_browser() {
+        let service = StandIn::new(|request| match request.header("user-agent") {
+            agent if agent.contains("Mozilla") => Answer::new(403, "Go away"),
+            _ => Answer::ok(r#"[{"type":"tv","version_name":"99.0.0","Authorization":"Basic a"}]"#),
+        });
+        let mut clients = Clients::from_settings(&config::Crunchyroll::default());
+        clients.update(&service.http()).await;
+        assert_eq!(clients.main.version(), [99, 0, 0]);
+    }
+
     #[test]
     fn both_known_ways_of_writing_the_version_list_are_read() {
         for list in [
@@ -277,7 +296,7 @@ mod tests {
         );
         assert_eq!(
             DeviceClient::android_tv().client_id().as_deref(),
-            Some("mhdsftygnuzyxhp3wdfy")
+            Some("ekz9nsotjlwz2zg9vcgp")
         );
         let broken = DeviceClient {
             authorization: "Bearer x".into(),

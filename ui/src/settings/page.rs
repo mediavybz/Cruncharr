@@ -539,7 +539,6 @@ fn SpecialControl(special: Special, label: &'static str) -> Element {
                 "Reset"
             }
         },
-        Special::SyncHardware => rsx! { SyncHardware { label } },
         Special::EncodingPreset => rsx! { EncodingPreset { label } },
         Special::ManagePresets => rsx! {
             button {
@@ -594,54 +593,6 @@ async fn test_webhook(app: App) {
     match http::post("/api/v1/config/webhook/test", json!({"url": address})).await {
         Ok(_) => app.succeed("Webhook test sent"),
         Err(failure) => app.fail_because("Webhook test failed", failure),
-    }
-}
-
-#[derive(Clone, PartialEq, serde::Deserialize)]
-struct Accelerator {
-    value: String,
-    label: String,
-}
-
-/// The accelerators that FFmpeg supports, with the graphics cards that the container can use.
-#[component]
-fn SyncHardware(label: &'static str) -> Element {
-    const PATH: &str = "download.syncHwAccel";
-    let app = use_app();
-    let found = use_resource(|| http::get::<Vec<Accelerator>>("/api/v1/hardware/accelerators"));
-    let settings = app.settings.read();
-    let saved = Some(settings.text(PATH))
-        .filter(|saved| !saved.is_empty())
-        .unwrap_or("none");
-    let found = found
-        .read()
-        .as_ref()
-        .and_then(|found| found.clone().ok())
-        .unwrap_or_default();
-    let is_missing = found.iter().all(|choice| choice.value != saved);
-    rsx! {
-        select {
-            class: "form-select",
-            "aria-label": label,
-            onchange: move |event| change(app, PATH, json!(event.value())),
-            for choice in found {
-                option {
-                    key: "{choice.value}",
-                    value: "{choice.value}",
-                    selected: choice.value == saved,
-                    "{choice.label}"
-                }
-            }
-            if is_missing {
-                option { value: "{saved}", selected: true,
-                    if saved == "none" {
-                        "None"
-                    } else {
-                        "{saved} (saved — not currently available)"
-                    }
-                }
-            }
-        }
     }
 }
 

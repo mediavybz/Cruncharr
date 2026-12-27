@@ -16,7 +16,7 @@ pub fn distinct<'a>(locales: impl IntoIterator<Item = &'a String>) -> Vec<String
     found
 }
 
-fn contains(locales: &[String], locale: &str) -> bool {
+pub fn contains(locales: &[String], locale: &str) -> bool {
     locales.iter().any(|l| l.eq_ignore_ascii_case(locale))
 }
 
@@ -98,6 +98,9 @@ pub fn expected(episode: &Episode, settings: &Download) -> Option<(Vec<String>, 
         if settings.download_first_available_dub {
             dubs.truncate(1);
         }
+    }
+    if settings.no_audio {
+        dubs.clear();
     }
     let available = &episode.subtitle_locales;
     let mut subtitles = requested_subtitles(episode, settings);
@@ -266,7 +269,7 @@ fn version_in<'a>(versions: &'a [EpisodeVersion], locale: &str) -> Option<&'a Ep
 }
 
 /// Some lists give ids such as `episode:GEXAMPLE1`.
-fn without_prefix(id: &str) -> &str {
+pub fn without_prefix(id: &str) -> &str {
     id.split(':').nth(1).unwrap_or(id)
 }
 

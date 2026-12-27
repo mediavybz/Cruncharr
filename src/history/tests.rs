@@ -379,6 +379,25 @@ async fn missing_episodes_can_be_kept() {
 }
 
 #[tokio::test]
+async fn a_season_that_was_added_later_takes_its_place() {
+    let (crunchyroll, service, history) = followed().await;
+    let keep = |config: &mut Config| {
+        config.history.remove_missing_episodes = false;
+        Ok(())
+    };
+    service.config.update(keep).unwrap();
+    crunchyroll.shows().list[0].seasons[0] = season("S3", 3, &[("E3", "Third")]);
+    assert_eq!(history.refresh("SHOW", None).await, Ok(true));
+    let show = &history.shows().unwrap()[0];
+    let seasons: Vec<_> = show.seasons.iter().map(|season| &season.id).collect();
+    assert_eq!(seasons, ["S1", "S2", "S3"]);
+    crunchyroll.shows().list[0].seasons[0] = season("S0", 0, &[("E0", "Special")]);
+    assert_eq!(history.refresh("SHOW", None).await, Ok(true));
+    let show = &history.shows().unwrap()[0];
+    assert_eq!(show.seasons[0].id, "S0");
+}
+
+#[tokio::test]
 async fn an_old_entry_is_merged_into_the_real_show() {
     let crunchyroll = crunchyroll();
     let service = StandIn::with(&crunchyroll, &FakeSonarr::default());

@@ -8,7 +8,6 @@ pub mod crunchyroll;
 pub mod downloads;
 pub mod encoding;
 pub mod files;
-pub mod hardware;
 pub mod history;
 pub mod http;
 pub mod images;

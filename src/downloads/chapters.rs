@@ -22,17 +22,20 @@ struct Event {
     end: Option<f64>,
 }
 
-/// The chapters of an episode, or none if Crunchyroll has nothing to skip in it.
-pub async fn load(http: &Http, episode_id: &str) -> Vec<Chapter> {
-    let address =
-        format!("https://static.crunchyroll.com/skip-events/production/{episode_id}.json");
-    match send(http.get(&outside(&address))).await {
-        Ok(reply) => read(&reply.text),
-        Err(failure) => {
-            tracing::info!("No chapters for {episode_id}: {failure}");
-            Vec::new()
+/// The chapters of the first version that has any. Not every dub has its own, but the times of
+/// another one may be a little off.
+pub async fn load(http: &Http, version_ids: &[&str]) -> Vec<Chapter> {
+    for id in version_ids {
+        let address = format!("https://static.crunchyroll.com/skip-events/production/{id}.json");
+        match send(http.get(&outside(&address))).await {
+            Ok(reply) => match read(&reply.text) {
+                chapters if chapters.is_empty() => tracing::info!("Nothing to skip in {id}"),
+                chapters => return chapters,
+            },
+            Err(failure) => tracing::info!("No chapters for {id}: {failure}"),
         }
     }
+    Vec::new()
 }
 
 fn read(text: &str) -> Vec<Chapter> {
@@ -118,6 +121,27 @@ pub fn for_ffmpeg(chapters: &[Chapter]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{Answer, StandIn};
+
+    #[tokio::test]
+    async fn a_dub_without_chapters_gets_those_of_another_version() {
+        let service = StandIn::new(|request| {
+            let start = match request.path.rsplit('/').next() {
+                Some("ORIGINAL.json") => 60,
+                Some("DUB.json") => 65,
+                Some("EMPTY.json") => return Answer::ok(r#"{"mediaId": "EMPTY"}"#),
+                _ => return Answer::missing(),
+            };
+            let intro = format!(r#"{{"intro":{{"type":"intro","start":{start},"end":150}}}}"#);
+            Answer::ok(&intro)
+        });
+        let http = service.http();
+        let opening = async |ids: &[&str]| load(&http, ids).await.get(1).map(|c| c.start_ms);
+        assert_eq!(opening(&["DUB", "ORIGINAL"]).await, Some(65_000));
+        assert_eq!(opening(&["NONE", "ORIGINAL"]).await, Some(60_000));
+        assert_eq!(opening(&["EMPTY", "ORIGINAL"]).await, Some(60_000));
+        assert_eq!(opening(&["NONE"]).await, None);
+    }
 
     fn list(text: &str) -> Vec<(u64, String)> {
         let chapters = read(text).into_iter();

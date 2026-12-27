@@ -108,7 +108,8 @@ pub fn complaint(program: &str, output: &Output) -> String {
 }
 
 /// What is known about a video file. Zero stands for unknown.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct Probe {
     pub width: u32,
     pub height: u32,
@@ -162,4 +163,35 @@ pub async fn probe(path: &Path) -> Result<Probe, String> {
         height: size(|stream| stream.height),
         seconds: answer.format.duration.parse().unwrap_or_default(),
     })
+}
+
+/// Whether the beginning of a track can be decoded. A track that is damaged or still encrypted
+/// gives complaints instead of pictures or sound. Fails only if there is no way to find out.
+pub async fn is_playable(track: &Path) -> Result<bool, String> {
+    /// Good files give no complaints at all.
+    const FRAMES_PER_COMPLAINT: usize = 20;
+    let args = [
+        "-v",
+        "error",
+        "-read_intervals",
+        "%+10",
+        "-count_frames",
+        "-show_entries",
+        "stream=nb_read_frames",
+        "-of",
+        "csv=p=0",
+        &text(track),
+    ];
+    let output = finish("ffprobe", &args.map(String::from)).await?;
+    let frames = String::from_utf8_lossy(&output.stdout);
+    let frames: usize = frames.trim().parse().unwrap_or(0);
+    let complaints = String::from_utf8_lossy(&output.stderr).lines().count();
+    if complaints > 0 {
+        let first = complaint("ffprobe", &output);
+        tracing::warn!(
+            "{}: {complaints} complaints, such as: {first}",
+            track.display()
+        );
+    }
+    Ok(frames > 0 && complaints * FRAMES_PER_COMPLAINT <= frames)
 }

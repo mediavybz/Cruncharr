@@ -1,3 +1,4 @@
+using System.Text;
 using Cruncharr.Core.Configuration;
 using Cruncharr.Core.Models;
 using Cruncharr.Core.Services;
@@ -9,18 +10,21 @@ using YamlDotNet.Serialization;
 // Loads the tracks of one episode for the Rust app and ends. The Rust app closes the input when it
 // no longer wants them.
 var output = Console.Out;
-Console.SetOut(Console.Error); // Nothing but messages may get between the messages.
+var log = Console.Error;
+// Nothing but messages may get between the messages.
+Console.SetOut(new LogLines(LogLevel.Debug, log));
+Console.SetError(new LogLines(LogLevel.Warning, log));
 var channel = new Channel(Console.In, output);
 
 try
 {
     var order = await channel.ReadAsync<Order>(CancellationToken.None);
     var config = SettingsFor(order);
-    var log = new ErrorChannelLog();
     var session = new BorrowedSession(channel, new HttpClientWrapper(config));
     LoadedTracks? tracks = null;
-    var downloads = new DownloadService(session, new CrunchyrollApiService(session, config), log)
+    var downloads = new DownloadService(session, new CrunchyrollApiService(session, config), new ServiceLog(log))
     {
+        VideoChosen = (width, height) => channel.Write(new { Video = new { Width = width, Height = height } }),
         TracksLoaded = loaded => tracks = loaded
     };
     var result = await downloads.DownloadEpisodeAsync(EpisodeFor(order), config, new Steps(channel));
@@ -33,7 +37,7 @@ catch (DownloadException error)
 }
 catch (Exception error)
 {
-    Console.Error.WriteLine(error);
+    log.WriteLine(error);
     Fail(error.Message, !QueueService.IsDeterministicFailure(error));
 }
 
@@ -54,6 +58,7 @@ static CruncharrConfig SettingsFor(Order order)
     download.MuxFonts = false;
     download.IncludeChapters = false;
     download.IncludeVideoDescription = false;
+    download.SyncTiming = false;
     download.OutputDirectory = order.Folder;
     download.UseTempFolder = true;
     download.TempDirectory = order.Folder;
@@ -86,8 +91,7 @@ static object Described(LoadedTracks tracks) => new
         subtitle.Format,
         IsClosedCaption = subtitle.IsCC,
         AudioLocale = subtitle.SourceAudioLocale
-    }),
-    tracks.Comparisons
+    })
 };
 
 internal sealed record Order(
@@ -112,8 +116,15 @@ internal sealed class Steps(Channel channel) : IProgress<DownloadProgress>
     });
 }
 
-/// <summary>The Rust app passes these lines on to its own log.</summary>
-internal sealed class ErrorChannelLog : ILogger<DownloadService>
+/// <summary>Gives plain lines a level. The Rust app passes them on to its own log.</summary>
+internal sealed class LogLines(LogLevel level, TextWriter log) : TextWriter
+{
+    public override Encoding Encoding => log.Encoding;
+    public override void Write(char value) => log.Write(value);
+    public override void WriteLine(string? text) => log.WriteLine($"{level}: {text?.ReplaceLineEndings(" ")}");
+}
+
+internal sealed class ServiceLog(TextWriter log) : ILogger<DownloadService>
 {
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
     public bool IsEnabled(LogLevel level) => level >= LogLevel.Information;
@@ -122,6 +133,6 @@ internal sealed class ErrorChannelLog : ILogger<DownloadService>
     {
         if (!IsEnabled(level)) return;
         var text = format(state, error).ReplaceLineEndings(" ");
-        Console.Error.WriteLine($"{level}: {text}{(error == null ? "" : $" ({error.Message})")}");
+        log.WriteLine($"{level}: {text}{(error == null ? "" : $" ({error.Message})")}");
     }
 }

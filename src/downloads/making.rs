@@ -2,12 +2,17 @@
 //! place.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use tokio::sync::mpsc::unbounded_channel;
+
+use super::existing::Contents;
 use super::fetch::{Order, Tracks};
 use super::folder::{deliver, WorkFolder, PATIENCE};
 use super::memory::size_of_folder;
 use super::mux::{AudioFile, Mux, Parts, VideoFile};
 use super::naming::{InSonarr, Naming};
+use super::sync::Sound;
 use super::{chapters, choice, encode, fonts, subtitles, sync, tools};
 use super::{Downloads, Failed, Report};
 use crate::catalog::Episode;
@@ -15,6 +20,7 @@ use crate::config::Config;
 use crate::crunchyroll::TextLanguage;
 use crate::encoding::Preset;
 use crate::http::outside;
+use crate::languages;
 
 /// Everything that is known about a file before it is made.
 pub struct Making<'a> {
@@ -32,6 +38,8 @@ pub struct Made {
     pub path: PathBuf,
     pub dubs: Vec<String>,
     pub subs: Vec<String>,
+    /// The file was there before.
+    pub is_old: bool,
 }
 
 /// One of the files of a download. There are several if each dub gets its own.
@@ -45,7 +53,9 @@ struct Output {
 impl Making<'_> {
     pub async fn make(&self) -> Result<Made, Failed> {
         let settings = &self.settings.download;
-        self.free_target(&settings.quality_video)?;
+        if let Some(old) = self.existing(&settings.quality_video).await? {
+            return Ok(old);
+        }
         let place = match settings.use_temp_folder {
             true => &settings.temp_dir,
             false => &settings.output_dir,
@@ -55,6 +65,7 @@ impl Making<'_> {
             Failed::for_good(format!("The folder {place} cannot be used: {error}"))
         })?;
         self.report.works_in(folder.path());
+        let (chosen, mut videos) = unbounded_channel();
         let order = Order {
             episode: self.episode.clone(),
             version_id: self.version_id.to_owned(),
@@ -62,15 +73,28 @@ impl Making<'_> {
             subtitles: choice::subtitles_to_load(self.episode, settings),
             settings: settings.clone(),
             folder: folder.path().to_owned(),
+            chosen,
         };
         let subtitles = order.subtitles.clone();
-        let tracks = self.app.fetcher.fetch(order, self.report.clone()).await?;
-        if tracks.videos.is_empty() && tracks.audio.is_empty() {
-            return Err(Failed::for_now("Crunchyroll sent no video and no audio."));
-        }
+        let mut loading = self.app.fetcher.fetch(order, self.report.clone());
+        let tracks = loop {
+            tokio::select! {
+                tracks = &mut loading => break tracks?,
+                // The name of the file is known now, and nothing is loaded yet.
+                Some(video) = videos.recv() => {
+                    if let Some(old) = self.existing(&video.quality().to_string()).await? {
+                        return Ok(old);
+                    }
+                }
+            }
+        };
+        self.check(&tracks).await?;
         let quality = self.quality(&tracks).await;
-        let target = self.free_target(&quality)?;
-        let mut parts = self.collect(tracks, &subtitles, folder.path()).await;
+        if let Some(old) = self.existing(&quality).await? {
+            return Ok(old);
+        }
+        let target = self.target(&quality);
+        let mut parts = self.collect(tracks, &subtitles, folder.path()).await?;
         parts.sort(settings);
         self.report.downloaded();
 
@@ -82,11 +106,16 @@ impl Making<'_> {
             true => self.deliver_tracks(&parts, &target).await?,
             false => self.process(parts, &target, &mut folder).await?,
         };
-        Ok(Made { path, dubs, subs })
+        Ok(Made {
+            path,
+            dubs,
+            subs,
+            is_old: false,
+        })
     }
 
-    /// The path of the finished file, if it may be written.
-    fn free_target(&self, quality: &str) -> Result<PathBuf, Failed> {
+    /// The path of the finished file.
+    fn target(&self, quality: &str) -> PathBuf {
         let settings = &self.settings.download;
         let naming = Naming {
             episode: self.episode,
@@ -99,15 +128,76 @@ impl Making<'_> {
             _ => ".mkv",
         };
         let path = Path::new(&settings.output_dir).join(naming.path(quality));
-        let path = with_ending(&path, extension);
-        if path.exists() && !settings.replace_existing_files {
-            return Err(Failed::for_good(format!(
-                "Output already exists at '{}', but history does not prove it contains every \
-                 requested audio/subtitle track.",
-                path.display()
-            )));
+        with_ending(&path, extension)
+    }
+
+    /// A file with the name of this episode, if it may stay because everything that is wanted is
+    /// in it. History does not know it, or it would not have come to this.
+    async fn existing(&self, quality: &str) -> Result<Option<Made>, Failed> {
+        let settings = &self.settings.download;
+        let path = self.target(quality);
+        if settings.replace_existing_files || !path.exists() {
+            return Ok(None);
         }
-        Ok(path)
+        let refused = |reason: String| {
+            Failed::for_good(format!(
+                "Output already exists at '{}', but {reason}. Remove the file, or turn on Replace \
+                 Existing Files in the settings.",
+                path.display()
+            ))
+        };
+        let mut dubs = choice::further_dubs(self.episode, settings);
+        if !settings.no_audio {
+            dubs.insert(0, self.episode.audio_locale.clone());
+        }
+        let Some((_, mut subs)) = choice::expected(self.episode, settings) else {
+            return Err(refused("the subtitles of the episode are not known".into()));
+        };
+        if settings.mux_skip_subs {
+            subs.clear();
+        }
+        let contents = Contents::of(&path).await;
+        let contents =
+            contents.map_err(|reason| refused(format!("it cannot be read ({reason})")))?;
+        if let Some(missing) = contents.lacks(&dubs, &subs) {
+            return Err(refused(format!("it has no {missing}")));
+        }
+        tracing::info!("{} is there already: {}", self.episode.id, path.display());
+        Ok(Some(Made {
+            path,
+            dubs: contents.dubs,
+            subs: contents.subs,
+            is_old: true,
+        }))
+    }
+
+    /// Refuses tracks that would become a file nobody can watch.
+    async fn check(&self, tracks: &Tracks) -> Result<(), Failed> {
+        let settings = &self.settings.download;
+        let missing = |what: &str| Err(Failed::for_now(format!("Crunchyroll sent no {what}.")));
+        if tracks.videos.is_empty() && (tracks.audio.is_empty() || !settings.no_video) {
+            return missing("video");
+        }
+        let dub = &self.episode.audio_locale;
+        let has_dub = |file: &AudioFile| file.locale.eq_ignore_ascii_case(dub);
+        if !settings.no_audio && !tracks.audio.iter().any(has_dub) {
+            return missing(&format!("{} audio", languages::find(dub).name));
+        }
+        self.report.doing(79.0, "Checking video and audio...");
+        let videos = tracks.videos.iter().map(|file| &file.path);
+        for track in videos.chain(tracks.audio.iter().map(|file| &file.path)) {
+            match tools::is_playable(track).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    let name = track.file_name().unwrap_or_default().to_string_lossy();
+                    return Err(Failed::for_now(format!(
+                        "Crunchyroll sent a track that cannot be played ({name})."
+                    )));
+                }
+                Err(reason) => tracing::warn!("The tracks are not checked: {reason}"),
+            }
+        }
+        Ok(())
     }
 
     /// The real quality of the video. Until now only the wish was known, such as `best`.
@@ -116,7 +206,6 @@ impl Making<'_> {
         let Some(video) = tracks.videos.first() else {
             return wanted.clone();
         };
-        self.report.doing(79.0, "Probing video resolution...");
         match tools::probe(&video.path).await {
             Ok(probe) if probe.height > 0 => probe.quality().to_string(),
             Ok(_) => wanted.clone(),
@@ -127,8 +216,13 @@ impl Making<'_> {
         }
     }
 
-    /// Adds everything besides video and audio. None of it is worth failing for.
-    async fn collect(&self, tracks: Tracks, languages: &[String], folder: &Path) -> Parts {
+    /// Adds everything besides video and audio. Only missing subtitles are worth failing for.
+    async fn collect(
+        &self,
+        tracks: Tracks,
+        languages: &[String],
+        folder: &Path,
+    ) -> Result<Parts, Failed> {
         let settings = &self.settings.download;
         let http = &self.app.http;
         let mut parts = Parts {
@@ -139,18 +233,22 @@ impl Making<'_> {
         if !languages.is_empty() {
             self.report.doing(80.0, "Downloading subtitles...");
             let available = &tracks.subtitles;
-            parts.subtitles = subtitles::load(http, available, languages, settings, folder).await;
+            let loaded = subtitles::load(http, available, languages, settings, folder).await;
+            parts.subtitles = loaded.map_err(Failed::for_now)?;
         }
         if settings.skip_muxing {
-            return parts;
+            return Ok(parts);
         }
         if settings.mux_fonts {
             self.report.doing(81.0, "Extracting fonts...");
             parts.fonts = fonts_for(&parts, settings.mux_typesetting_fonts);
         }
-        if settings.include_chapters {
+        if settings.include_chapters && !self.episode.is_music_video {
             self.report.doing(82.0, "Fetching chapters...");
-            parts.chapters = chapters::load(http, &self.episode.id).await;
+            let mut versions = vec![self.version_id, &self.episode.guid, &self.episode.id];
+            versions.retain(|id| !id.is_empty());
+            versions.dedup();
+            parts.chapters = chapters::load(http, &versions).await;
         }
         if settings.mux_cover {
             self.report.doing(83.0, "Downloading cover art...");
@@ -159,13 +257,13 @@ impl Making<'_> {
         if settings.include_video_description {
             parts.description = self.description().await;
         }
-        if settings.mux_sync_dubs && !tracks.comparisons.is_empty() {
+        if settings.mux_sync_dubs && parts.audio.len() > 1 {
             self.report.doing(86.0, "Syncing dub timings...");
-            for (locale, video) in &tracks.comparisons {
-                self.sync(&mut parts, locale, video).await;
+            if let Err(reason) = sync_dubs(&mut parts).await {
+                tracing::warn!("The dubs are not compared: {reason}");
             }
         }
-        parts
+        Ok(parts)
     }
 
     async fn cover(&self, folder: &Path) -> Option<PathBuf> {
@@ -201,22 +299,6 @@ impl Making<'_> {
         let known = || self.episode.description.clone();
         let is_text = |text: &String| !text.is_empty();
         found.filter(is_text).or_else(known).filter(is_text)
-    }
-
-    async fn sync(&self, parts: &mut Parts, locale: &str, video: &Path) {
-        let Some(base) = parts.videos.first() else {
-            return;
-        };
-        let accelerator = self.settings.download.mux_sync_hwaccel.as_deref();
-        match sync::offset(&base.path, video, accelerator).await {
-            Ok(seconds) => {
-                let audio = parts.audio.iter_mut();
-                for file in audio.filter(|file| file.locale.eq_ignore_ascii_case(locale)) {
-                    file.delay_ms = (seconds * 1000.0).round() as i64;
-                }
-            }
-            Err(reason) => tracing::warn!("The dub {locale} is not shifted: {reason}"),
-        }
     }
 
     /// Moves the tracks as they are, for users who want to mux them on their own.
@@ -298,6 +380,30 @@ impl Making<'_> {
         }
         separate(parts, settings.keep_audio_descriptions_separate)
     }
+}
+
+/// Moves every dub so that it fits the video, which belongs to one of them.
+async fn sync_dubs(parts: &mut Parts) -> Result<(), String> {
+    let videos: Vec<_> = parts.videos.iter().map(|video| &video.locale).collect();
+    let has_video = |file: &AudioFile| videos.contains(&&file.locale);
+    let base = parts.audio.iter().find(|file| has_video(file));
+    let base = base.ok_or("The video belongs to none of them.")?;
+    let base = Arc::new(Sound::of(&base.path).await?);
+    for file in parts.audio.iter_mut().filter(|file| !has_video(file)) {
+        let found = match Sound::of(&file.path).await {
+            Ok(sound) => sync::offset(base.clone(), sound).await,
+            Err(reason) => Err(reason),
+        };
+        let locale = &file.locale;
+        match found {
+            Ok(seconds) => {
+                tracing::info!("The dub {locale} is moved by {seconds:.3} s");
+                file.delay_ms = (seconds * 1000.0).round() as i64;
+            }
+            Err(reason) => tracing::warn!("The dub {locale} is not moved: {reason}"),
+        }
+    }
+    Ok(())
 }
 
 /// The failure of a download whose file took so much work that it is kept.

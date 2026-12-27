@@ -80,5 +80,5 @@ async fn week(
 }
 
 async fn upcoming(State(state): State<AppState>) -> Json<Vec<Entry>> {
-    Json(state.calendar.upcoming_today().await)
+    Json(state.calendar.upcoming().await)
 }

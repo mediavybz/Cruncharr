@@ -1,14 +1,15 @@
 //! Where the tracks of an episode come from. Each streaming service has its own way.
 
-use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 
 use serde::Deserialize;
+use tokio::sync::mpsc::UnboundedSender;
 
 use super::mux::{AudioFile, VideoFile};
 use super::subtitles::Subtitle;
+use super::tools::Probe;
 use super::{Failed, Report};
 use crate::catalog::Episode;
 use crate::config::Download;
@@ -32,6 +33,8 @@ pub struct Order {
     pub settings: Download,
     /// Where the files go. Everything in it is removed after the download.
     pub folder: PathBuf,
+    /// Hears what is known about the video before it is loaded.
+    pub chosen: UnboundedSender<Probe>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
@@ -41,8 +44,6 @@ pub struct Tracks {
     pub audio: Vec<AudioFile>,
     /// All that the loaded versions have. They are not downloaded yet.
     pub subtitles: Vec<Subtitle>,
-    /// Small videos of other dubs by language, to find out how far they are shifted.
-    pub comparisons: BTreeMap<String, PathBuf>,
 }
 
 /// For an app without a way to load tracks.

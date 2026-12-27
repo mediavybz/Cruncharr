@@ -79,9 +79,9 @@ the stable release.
 ## Hardware Acceleration (GPU)
 
 The image ships a full-GPU **ffmpeg** build (NVIDIA NVENC/CUDA, Intel QSV, AMD
-VAAPI/AMF, Vulkan). It is used by the **Sync HW Accel** option
-(Settings → Muxing). The dropdown lists **only the GPUs currently available to
-the container** — if you don't pass a GPU in, only "None (CPU)" appears.
+VAAPI/AMF, Vulkan). It is used by **encoding presets** with a hardware encoder,
+such as `hevc_nvenc` or `hevc_vaapi` (Settings → Muxing). Pass your GPU into the
+container to use one.
 
 **Intel / AMD (VAAPI, QSV, AMF)** — pass the render device:
 
@@ -105,10 +105,6 @@ on the host:
               count: all
               capabilities: [gpu]
 ```
-
-After (re)creating the container, open **Settings → Muxing → Sync HW Accel** and
-the detected GPU(s) will be listed (e.g. `NVIDIA (CUDA)` or
-`Intel / AMD (VAAPI) (/dev/dri/renderD128)`).
 
 > The runtime image is Debian-based; ffmpeg is a BtbN GPL build. NVIDIA encode
 > needs the host driver injected by the NVIDIA Container Toolkit — the image
@@ -181,7 +177,7 @@ The backend exposes a REST API at `http://localhost:8585/api/v1/`:
 - **Endpoints**: Configurable device endpoints (Android TV, Web, Console) with working defaults
 - **Languages**: Select audio and subtitle languages (default: Japanese audio, English subtitles)
 - **Muxing**: Automatic muxing with ffmpeg/mkvtoolnix, MP4/MP3 output options
-- **Hardware acceleration**: Full-GPU ffmpeg (NVENC/CUDA, QSV, VAAPI/AMF, Vulkan); GPU picker for sync that lists only the devices passed into the container
+- **Hardware acceleration**: Full-GPU ffmpeg (NVENC/CUDA, QSV, VAAPI/AMF, Vulkan) for your own encoding presets
 - **Themes**: Multiple selectable UI themes (Dark, Light, Cinematic, AMOLED, Nebula, Seerr) with a centralized design-token system
 - **Settings**: Full settings panel with library, queue, history, notifications, and appearance options
 - **Notifications**: Webhook support for completion/failure events

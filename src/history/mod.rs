@@ -108,6 +108,16 @@ impl History {
         })
     }
 
+    /// The season that an episode of a show is listed in, if it is known.
+    pub fn season_of(&self, series: &str, episode: &str) -> Result<Option<String>, String> {
+        self.shows.read(|shows| {
+            let show = shows.iter().find(|show| show.id == series)?;
+            let has_episode = |season: &&Season| season.episodes.iter().any(|e| e.id == episode);
+            let season = show.seasons.iter().find(has_episode)?;
+            Some(season.id.clone())
+        })
+    }
+
     /// Adds episodes of one season, or updates them if they are known.
     pub fn update(&self, episodes: &[catalog::Episode]) -> Result<(), String> {
         self.shows.change(|shows| add_season(shows, episodes))

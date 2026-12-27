@@ -54,7 +54,6 @@ pub enum Special {
     KeepsQueue,
     AdaptiveLanguage,
     ForgetLanguages,
-    SyncHardware,
     EncodingPreset,
     ManagePresets,
     WebhookHeaders,
@@ -76,7 +75,6 @@ impl Field {
             | Self::Language(path, _)
             | Self::Languages(path)
             | Self::List(path, _) => Some(path),
-            Self::Special(Special::SyncHardware) => Some("download.syncHwAccel"),
             Self::Special(Special::EncodingPreset) => Some("download.encodingPreset"),
             Self::Special(Special::WebhookHeaders) => Some("notifications.webhookHeaders"),
             Self::Special(_) => None,
@@ -368,7 +366,7 @@ pub const DOWNLOAD: &[Section] = &[Section {
         ),
         number(
             "Download Speed Limit (KB/s)",
-            "0 = unlimited",
+            "For each download on its own. 0 = unlimited",
             "download.downloadSpeedLimit",
             0.0,
         ),
@@ -580,19 +578,9 @@ pub const MUXING: &[Section] = &[
             ),
             switch(
                 "Sync Dub Timings",
-                "Align alternate dub audio to the video (only works for episodes that differ by \
-                 intro length)",
+                "Move additional dubs so that their sound fits the video. Works for dubs that \
+                 start earlier or later, not for ones that are cut differently.",
                 "download.syncTiming",
-            ),
-            switch(
-                "Sync Full Quality Fallback",
-                "Use full quality if sync fails",
-                "download.syncTimingFullQualityFallback",
-            ),
-            special(
-                "Sync HW Accel",
-                "Hardware acceleration for sync (GPUs the container can access)",
-                Special::SyncHardware,
             ),
         ],
     },
@@ -670,7 +658,6 @@ pub const HISTORY: &[Section] = &[Section {
     detail: "History tracking options",
     rows: &[
         switch("Enabled", "", "history.enabled"),
-        switch("Include CR Artists", "", "history.includeCrArtists"),
         switch("Remove Missing Episodes", "", "history.removeMissingEpisodes"),
         switch(
             "Check Partial Downloads",

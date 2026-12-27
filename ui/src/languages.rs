@@ -1,6 +1,6 @@
 //! The languages of Crunchyroll, as the settings and filters name them.
 
-pub const LANGUAGES: [(&str, &str); 26] = [
+pub const LANGUAGES: [(&str, &str); 27] = [
     ("ja-JP", "Japanese"),
     ("en-US", "English"),
     ("en-IN", "English (India)"),
@@ -27,6 +27,7 @@ pub const LANGUAGES: [(&str, &str); 26] = [
     ("ca-ES", "Catalan"),
     ("ta-IN", "Tamil"),
     ("te-IN", "Telugu"),
+    ("tl-PH", "Filipino"),
 ];
 
 /// The languages the calendar on the website of Crunchyroll can be shown in.

@@ -2,7 +2,7 @@
 
 use dioxus::prelude::*;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::app::{use_app, App};
 use crate::browser::{self, run};
@@ -220,21 +220,47 @@ fn file_name(header: &str) -> String {
     plain.unwrap_or("download").to_owned()
 }
 
-/// The two settings that can be changed on this page.
-async fn change_setting(mut app: App, section: &str, name: &str, label: &str, is_on: bool) {
+/// Saves a setting that can be changed on this page.
+async fn change_setting(mut app: App, section: &str, name: &str, value: Value, done: String) {
     // Shown at once, and taken back if it could not be saved.
     let path = format!("{section}.{name}");
-    app.settings.write().set(&path, json!(is_on));
-    match http::post("/api/v1/config", json!({section: {name: is_on}})).await {
-        Ok(_) => app.succeed(format!(
-            "{label} {}",
-            if is_on { "enabled" } else { "disabled" }
-        )),
+    let before = app.settings.peek().get(&path).clone();
+    app.settings.write().set(&path, value.clone());
+    match http::post("/api/v1/config", json!({section: {name: value}})).await {
+        Ok(_) => app.succeed(done),
         Err(failure) => {
-            app.settings.write().set(&path, json!(!is_on));
+            app.settings.write().set(&path, before);
             app.fail_because("Failed to save setting", failure);
         }
     }
+}
+
+async fn turn(app: App, section: &str, name: &str, label: &str, is_on: bool) {
+    let state = if is_on { "enabled" } else { "disabled" };
+    change_setting(app, section, name, json!(is_on), format!("{label} {state}")).await;
+}
+
+/// Kilobytes per second, or 0 for no limit.
+async fn limit_speed(app: App, limit: u32) {
+    let done = match limit {
+        0 => "Speed limit removed".to_owned(),
+        _ => format!("New downloads are limited to {limit} KB/s"),
+    };
+    change_setting(app, "download", "downloadSpeedLimit", json!(limit), done).await;
+}
+
+async fn remove_all(app: App, ids: Vec<String>) {
+    let mut removed = 0;
+    for id in &ids {
+        match http::delete(&address(id, "")).await {
+            Ok(_) => removed += 1,
+            Err(failure) => app.fail_because("Remove failed", failure),
+        }
+    }
+    if removed > 0 {
+        app.succeed(format!("Removed {removed} from queue"));
+    }
+    load(app).await;
 }
 
 #[component]
@@ -295,6 +321,9 @@ fn Toolbar() -> Element {
         .read()
         .as_ref()
         .map(|totals| totals.is_globally_paused);
+    let limit = settings
+        .number("download.downloadSpeedLimit")
+        .unwrap_or_default();
     let queue = app.queue.read();
     let has = |stage| {
         queue
@@ -308,15 +337,31 @@ fn Toolbar() -> Element {
                 label: "Remove finished",
                 is_on: settings.is_on("general.removeFinishedDownload"),
                 onchange: move |is_on| {
-                    run(change_setting(app, "general", "removeFinishedDownload", "Remove Finished", is_on));
+                    run(turn(app, "general", "removeFinishedDownload", "Remove Finished", is_on));
                 },
             }
             Switch {
                 label: "Auto download",
                 is_on: settings.is_on("queue.autoDownload"),
                 onchange: move |is_on| {
-                    run(change_setting(app, "queue", "autoDownload", "Auto Download", is_on));
+                    run(turn(app, "queue", "autoDownload", "Auto Download", is_on));
                 },
+            }
+            label {
+                class: "speed-limit",
+                title: "For each download on its own, from the next one on. 0 = unlimited",
+                "Speed limit"
+                input {
+                    r#type: "number",
+                    class: "form-input",
+                    min: "0",
+                    value: "{limit}",
+                    onchange: move |event| {
+                        let limit = event.value().trim().parse().unwrap_or_default();
+                        run(limit_speed(app, limit));
+                    },
+                }
+                "KB/s"
             }
             schedule::Control {}
             div { class: "queue-actions",
@@ -456,7 +501,8 @@ static FILTER: GlobalSignal<Filter> = Signal::global(Filter::default);
 const LONG_QUEUE: usize = 6;
 
 #[component]
-fn FilterBar(shown: usize, total: usize) -> Element {
+fn FilterBar(shown: Vec<String>, total: usize) -> Element {
+    let app = use_app();
     let filter = FILTER.read();
     let group = |group: Option<Group>, name: &'static str| {
         let is_on = filter.group == group;
@@ -487,8 +533,21 @@ fn FilterBar(shown: usize, total: usize) -> Element {
                     {group(Some(one), name)}
                 }
             }
-            if shown < total {
-                span { class: "hint", role: "status", "{shown} of {total} shown" }
+            if shown.len() < total {
+                span { class: "hint", role: "status", "{shown.len()} of {total} shown" }
+                if !shown.is_empty() {
+                    button {
+                        class: "header-btn small danger",
+                        onclick: move |_| {
+                            let question = format!("Remove the {} shown items from the queue?", shown.len());
+                            if browser::confirm(&question) {
+                                run(remove_all(app, shown.clone()));
+                            }
+                        },
+                        {icon(icons::TRASH)}
+                        " Remove shown"
+                    }
+                }
             }
         }
     }
@@ -522,7 +581,10 @@ fn Items() -> Element {
     let next = waiting.next().map(|item| item.id.as_str());
     rsx! {
         if is_filtered {
-            FilterBar { shown: shown.len(), total: items.len() }
+            FilterBar {
+                shown: shown.iter().map(|item| item.id.clone()).collect::<Vec<_>>(),
+                total: items.len(),
+            }
         }
         for item in shown.iter().copied() {
             Row {

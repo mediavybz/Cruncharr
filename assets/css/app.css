@@ -833,6 +833,8 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
 .scheduler-control { display: flex; align-items: center; gap: 12px; }
 #scheduler-status { display: inline-flex; align-items: center; gap: 8px; }
 .queue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.speed-limit { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-sm); white-space: nowrap; }
+.speed-limit .form-input { width: 96px; }
 .queue-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
 .queue-filter .search-field { width: 260px; }
 .queue-filter .season-tabs { margin-bottom: 0; }
@@ -1235,6 +1237,7 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
     .stat-num { font-size: 1.35rem; }
     .queue-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     .scheduler-control { grid-column: 1 / -1; justify-content: space-between; }
+    .speed-limit { grid-column: 1 / -1; }
     .queue-filter .search-field { width: 100%; }
     .queue-actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     /* Thumbnail beside the title and actions, then progress and status across the full width. */

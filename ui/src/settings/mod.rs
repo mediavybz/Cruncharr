@@ -43,7 +43,7 @@ impl Settings {
         !self.known.is_null()
     }
 
-    fn get(&self, path: &str) -> &Value {
+    pub fn get(&self, path: &str) -> &Value {
         const NOTHING: &Value = &Value::Null;
         let known = || {
             path.split('.')

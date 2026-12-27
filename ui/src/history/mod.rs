@@ -412,14 +412,16 @@ enum Progress {
     Missing,
     Complete,
     New,
+    NotInSonarr,
 }
 
 impl Progress {
-    const ALL: [(Self, &'static str); 4] = [
+    const ALL: [(Self, &'static str); 5] = [
         (Self::Any, "All series"),
         (Self::Missing, "Missing episodes"),
         (Self::Complete, "Complete"),
         (Self::New, "New episodes"),
+        (Self::NotInSonarr, "Not in Sonarr"),
     ];
 }
 
@@ -430,6 +432,7 @@ impl Filter {
             Progress::Missing => !show.is_complete(rules),
             Progress::Complete => show.is_complete(rules),
             Progress::New => show.has_new_episodes,
+            Progress::NotInSonarr => !show.is_in_sonarr(),
         };
         is_wanted && show.has_text(&self.text) && (self.dub.is_empty() || show.is_dubbed(&self.dub))
     }
@@ -459,6 +462,7 @@ mod tests {
         assert!(!shows("naruto", "", Progress::Any));
         assert!(!shows("", "de-DE", Progress::Any));
         assert!(!shows("", "", Progress::Complete) && !shows("", "", Progress::New));
+        assert!(shows("", "", Progress::NotInSonarr));
     }
 
     #[test]

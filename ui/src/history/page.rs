@@ -225,6 +225,10 @@ fn Choices() -> Element {
         offered.collect::<Vec<_>>()
     });
     let filter = FILTER.read();
+    let has_sonarr = app.settings.read().is_on("sonarr.enabled");
+    let progress = Progress::ALL
+        .into_iter()
+        .filter(|(progress, _)| has_sonarr || *progress != Progress::NotInSonarr);
     rsx! {
         select {
             class: "form-select",
@@ -233,7 +237,7 @@ fn Choices() -> Element {
                 let chosen = Progress::ALL.into_iter().find(|(_, name)| *name == event.value());
                 FILTER.write().progress = chosen.map(|(progress, _)| progress).unwrap_or_default();
             },
-            for (progress, name) in Progress::ALL {
+            for (progress, name) in progress {
                 option { value: name, selected: filter.progress == progress, "{name}" }
             }
         }

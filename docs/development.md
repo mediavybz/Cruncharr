@@ -1,8 +1,21 @@
 # Development
 
-Cruncharr uses .NET 8, nullable C#, xUnit, vanilla browser JavaScript, and Node's
-built-in test runner. Install a .NET SDK that targets .NET 8, the .NET 8 and
-ASP.NET Core 8 runtimes, Node.js 22 or newer, Git, and FFmpeg.
+Cruncharr is a Rust program with its web page built in. A small .NET 8 program,
+`cruncharr-fetcher`, loads the tracks of an episode. Install the current stable Rust
+with `rustfmt` and `clippy`, a .NET SDK that targets .NET 8, Node.js 22 or newer, Git,
+and FFmpeg. MKVToolNix is needed to make MKV files.
+
+```sh
+dotnet build src/Cruncharr.Fetcher -c Release -o target/fetcher
+cargo build
+CRUNCHYROLL_CONFIG_PATH=target/run/cruncharr.yaml \
+  CRUNCHARR_FETCHER=target/fetcher/cruncharr-fetcher target/debug/cruncharr
+```
+
+The page is then at <http://localhost:8585>. `WEB_HOST` and `WEB_PORT` change the address.
+`cruncharr --help` lists what works without the page.
+
+## Checks
 
 From the repository root:
 
@@ -11,14 +24,14 @@ node scripts/quality.cjs --base <base-commit>
 ```
 
 Use the commit before your changes as the base. The command checks whitespace,
-JavaScript syntax and tests, changed C# formatting, a Release build with compiler
-analyzers, and the full .NET test suite. It does not modify source files.
-FFmpeg must be on PATH, or `CRUNCHARR_TEST_FFMPEG` must name its executable.
+JavaScript syntax and tests (`--part page`), Rust formatting, Clippy and tests
+(`--part server`), and the C# formatting, build and tests (`--part fetcher`). Without
+`--part` it runs all three. It does not modify source files. FFmpeg must be on PATH.
 
 For focused checks:
 
 ```sh
-dotnet build cruncharr.sln --configuration Release
+cargo test --lib scheduler
 dotnet test src/Cruncharr.Core.Tests/Cruncharr.Core.Tests.csproj
 node --test scripts/queue-order.test.js
 ```

@@ -1,5 +1,9 @@
 //! The queue: what is downloaded now, what waits, and what is done.
 
+mod several;
+
+use std::collections::HashSet;
+
 use dioxus::prelude::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -12,6 +16,7 @@ use crate::icons::{self, icon, Symbol};
 use crate::schedule;
 use crate::widgets::{loading, title, Artwork, Empty, IconButton, Switch};
 use crate::{format, http};
+use several::{change_all, confirm_removal, Action, ChoiceBox, ChosenBar, CHOSEN};
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -45,7 +50,7 @@ struct Progress {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
-enum Stage {
+pub enum Stage {
     #[default]
     Queued,
     Downloading,
@@ -164,19 +169,9 @@ fn address(id: &str, action: &str) -> String {
 async fn pause_running(app: App) {
     let queue = app.queue.peek().clone().unwrap_or_default();
     let running = queue
-        .iter()
+        .into_iter()
         .filter(|item| item.download_progress.state == Stage::Downloading);
-    let mut paused = 0;
-    for item in running {
-        match http::act(&address(&item.id, "/pause")).await {
-            Ok(_) => paused += 1,
-            Err(failure) => app.fail_because("Pause failed", failure),
-        }
-    }
-    if paused > 0 {
-        app.succeed(format!("Paused {paused} download(s)"));
-    }
-    load(app).await;
+    change_all(app, Action::Pause, running.map(|item| item.id).collect()).await;
 }
 
 /// Saves a copy on this device. A plain link could not send the key.
@@ -247,20 +242,6 @@ async fn limit_speed(app: App, limit: u32) {
         _ => format!("New downloads are limited to {limit} KB/s"),
     };
     change_setting(app, "download", "downloadSpeedLimit", json!(limit), done).await;
-}
-
-async fn remove_all(app: App, ids: Vec<String>) {
-    let mut removed = 0;
-    for id in &ids {
-        match http::delete(&address(id, "")).await {
-            Ok(_) => removed += 1,
-            Err(failure) => app.fail_because("Remove failed", failure),
-        }
-    }
-    if removed > 0 {
-        app.succeed(format!("Removed {removed} from queue"));
-    }
-    load(app).await;
 }
 
 #[component]
@@ -365,6 +346,7 @@ fn Toolbar() -> Element {
             }
             schedule::Control {}
             div { class: "queue-actions",
+                SelectButton { is_disabled: queue.iter().flatten().next().is_none() }
                 if let Some(is_paused) = is_paused {
                     PauseButton { is_paused }
                 }
@@ -410,6 +392,22 @@ fn Toolbar() -> Element {
                     " Clear queue"
                 }
             }
+        }
+    }
+}
+
+#[component]
+fn SelectButton(is_disabled: bool) -> Element {
+    let is_choosing = CHOSEN.read().is_some();
+    rsx! {
+        button {
+            class: if is_choosing { "header-btn active" } else { "header-btn" },
+            title: "Choose several downloads to pause, resume, move or remove them together",
+            disabled: is_disabled && !is_choosing,
+            "aria-pressed": "{is_choosing}",
+            onclick: move |_| *CHOSEN.write() = (!is_choosing).then(HashSet::new),
+            {icon(icons::SELECT)}
+            " Select"
         }
     }
 }
@@ -539,9 +537,8 @@ fn FilterBar(shown: Vec<String>, total: usize) -> Element {
                     button {
                         class: "header-btn small danger",
                         onclick: move |_| {
-                            let question = format!("Remove the {} shown items from the queue?", shown.len());
-                            if browser::confirm(&question) {
-                                run(remove_all(app, shown.clone()));
+                            if confirm_removal(shown.len()) {
+                                run(change_all(app, Action::Remove, shown.clone()));
                             }
                         },
                         {icon(icons::TRASH)}
@@ -585,6 +582,12 @@ fn Items() -> Element {
                 shown: shown.iter().map(|item| item.id.clone()).collect::<Vec<_>>(),
                 total: items.len(),
             }
+        }
+        ChosenBar {
+            shown: shown
+                .iter()
+                .map(|item| (item.id.clone(), item.download_progress.state))
+                .collect::<Vec<_>>(),
         }
         for item in shown.iter().copied() {
             Row {
@@ -637,6 +640,7 @@ fn Row(item: Item, may_be_next: bool) -> Element {
     };
     rsx! {
         div { class: "download-item",
+            ChoiceBox { id: item.id.clone(), name }
             div { class: "download-thumb",
                 Artwork { address: episode.thumbnail_url.clone() }
             }

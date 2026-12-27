@@ -26,6 +26,9 @@ pub const CALENDAR: Symbol =
 pub const CHECK: Symbol = Symbol(r#"<path d="M20 6 9 17l-5-5"/>"#);
 pub const CHEVRON_LEFT: Symbol = Symbol(r#"<path d="m15 18-6-6 6-6"/>"#);
 pub const CHEVRON_RIGHT: Symbol = Symbol(r#"<path d="m9 18 6-6-6-6"/>"#);
+pub const COPY: Symbol = Symbol(
+    r#"<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>"#,
+);
 pub const DOWNLOAD: Symbol =
     Symbol(r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>"#);
 pub const ERROR: Symbol =
@@ -68,6 +71,8 @@ pub const SAVE: Symbol = Symbol(
     r#"<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>"#,
 );
 pub const SEARCH: Symbol = Symbol(r#"<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>"#);
+pub const SELECT: Symbol =
+    Symbol(r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="m8 12 3 3 5-6"/>"#);
 pub const SLIDERS: Symbol =
     Symbol(r#"<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>"#);
 pub const SORT: Symbol = Symbol(r#"<path d="M7 20V4M3 8l4-4 4 4M17 4v16M21 16l-4 4-4-4"/>"#);

@@ -19,7 +19,7 @@ use crate::crunchyroll::{numbering, Catalog};
 use crate::sonarr::{Age, Identities, Sonarr};
 
 use file::ListFile;
-pub use links::{CurrentFiles, SeriesMatches};
+pub use links::{Choice, CurrentFiles, SeriesMatches};
 pub use matching::is_film;
 pub use model::{has_language, Download, Episode, Overrides, Season, Series};
 
@@ -133,11 +133,7 @@ impl History {
             let Some(show) = shows.iter_mut().find(|show| show.id == place.series) else {
                 return false;
             };
-            let seasons = show.seasons.iter_mut();
-            let mut episodes = seasons
-                .filter(|season| season.id == place.season)
-                .flat_map(|season| &mut season.episodes);
-            let Some(episode) = episodes.find(|episode| episode.id == place.episode) else {
+            let Some(episode) = show.episode_mut(place.season, place.episode) else {
                 return false;
             };
             match languages {

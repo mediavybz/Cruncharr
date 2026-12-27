@@ -728,3 +728,22 @@ fn a_repeated_title_does_not_beat_the_number() {
     ];
     assert_eq!(guess(&promise, &targets), Some(2203));
 }
+
+#[test]
+fn what_the_user_chose_is_never_changed() {
+    let titles = ["A New Arrival", "A Quiet Dinner", "The Battle Begins"];
+    let targets = first_season(&titles);
+    let mut show = show(vec![numbered("1", "Show", &titles)]);
+    let episodes = &mut show.seasons[0].episodes;
+    episodes[0].sonarr_is_chosen = true;
+    episodes[1].link(&targets[2]);
+    episodes[1].sonarr_is_chosen = true;
+    for anew in [false, true] {
+        match_episodes(&mut show, &targets, "", anew);
+        assert_eq!(ids(&show)[..2], [None, Some(103)]);
+    }
+
+    // Unless Sonarr no longer has it.
+    match_episodes(&mut show, &targets[..2], "", false);
+    assert_eq!(ids(&show), [None, Some(102), None]);
+}

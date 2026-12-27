@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use super::{ApiError, AppState, Body};
 use crate::history::{
-    CurrentFiles, Download, Episode, Languages, Overrides, Place, Season, Series,
+    Choice, CurrentFiles, Download, Episode, Languages, Overrides, Place, Season, Series,
 };
 use crate::sonarr::Age;
 
@@ -45,6 +45,14 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/history/sonarr/match-episodes/{series}",
             post(match_episodes),
         )
+        .route(
+            "/api/v1/history/series/{series}/sonarr",
+            post(choose_series),
+        )
+        .route(
+            "/api/v1/history/episode/{series}/{season}/{episode}/sonarr",
+            post(choose_episode),
+        )
 }
 
 type Answer = Result<Json<Value>, ApiError>;
@@ -77,6 +85,8 @@ struct ShowView {
     seasons: Vec<SeasonView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sonarr_series_id: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sonarr_match_chosen: bool,
     sonarr_status_unavailable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     sonarr_tv_db_id: Option<String>,
@@ -114,6 +124,8 @@ struct EpisodeView {
     sonarr_episode_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sonarr_episode_number: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    sonarr_match_chosen: bool,
     sonarr_has_file: bool,
     sonarr_is_monitored: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,6 +183,7 @@ impl Files {
             total_episodes: show.total_episodes,
             seasons: show.seasons.into_iter().map(|s| self.season(s)).collect(),
             sonarr_series_id: show.sonarr_id.map(|id| id.to_string()),
+            sonarr_match_chosen: show.sonarr_is_chosen,
             sonarr_status_unavailable: show.sonarr_id.is_some_and(is_unavailable),
             sonarr_tv_db_id: show.tvdb_id.map(|id| id.to_string()),
             sonarr_slug_title: show.sonarr_slug,
@@ -213,6 +226,7 @@ impl Files {
             thumbnail_image_url: episode.thumbnail,
             sonarr_episode_id: text(episode.sonarr_id),
             sonarr_episode_number: text(episode.sonarr_number),
+            sonarr_match_chosen: episode.sonarr_is_chosen,
             sonarr_has_file: is_in_sonarr,
             sonarr_is_monitored: episode.sonarr_is_monitored,
             sonarr_absolut_number: text(episode.sonarr_absolute_number),
@@ -505,4 +519,53 @@ async fn match_episodes(
     let result = state.history.link_episodes(&series, query.rematch_all);
     result.await.map_err(ApiError::internal)?;
     done("Episode matching completed")
+}
+
+/// The match with this id, the one that is found without the user, or none.
+#[derive(Deserialize)]
+struct WantedMatch {
+    #[serde(default)]
+    automatic: bool,
+    id: Option<i32>,
+}
+
+impl From<WantedMatch> for Choice<i32> {
+    fn from(wanted: WantedMatch) -> Self {
+        match wanted {
+            WantedMatch {
+                automatic: true, ..
+            } => Self::Automatic,
+            WantedMatch { id: Some(id), .. } => Self::This(id),
+            WantedMatch { id: None, .. } => Self::Nothing,
+        }
+    }
+}
+
+async fn choose_series(
+    State(state): State<AppState>,
+    Path(series): Path<String>,
+    Body(wanted): Body<WantedMatch>,
+) -> Answer {
+    checked(&[&series])?;
+    let result = state.requests.choose_series(&series, wanted.into()).await;
+    result.map_err(ApiError::internal)?;
+    done("Sonarr match changed")
+}
+
+async fn choose_episode(
+    State(state): State<AppState>,
+    Path((series, season, episode)): EpisodePath,
+    Body(wanted): Body<WantedMatch>,
+) -> Answer {
+    checked(&[&series, &season, &episode])?;
+    let place = Place {
+        series: &series,
+        season: &season,
+        episode: &episode,
+    };
+    let result = state.history.choose_episode(place, wanted.into()).await;
+    result.map_err(ApiError::internal)?;
+    // A finished file may have waited for this.
+    state.requests.retry_now();
+    done("Sonarr match changed")
 }

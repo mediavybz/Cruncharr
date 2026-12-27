@@ -37,6 +37,12 @@ file that Sonarr already lists, for example after its own disk scan of the serie
 marked done without another import. A download queued under a dub's own episode ID is
 imported as the episode History lists.
 
+## Correcting a match
+
+Cruncharr finds the series and episodes in Sonarr by their names, numbers and descriptions. Open a series in **History** to correct it: the button with the name of the Sonarr series changes the match of the whole series, and the link icon of an episode changes that of the episode. A yellow icon marks an episode without a match.
+
+Your choice stays when everything is matched again, and files that still wait for their import follow it. **Not in Sonarr** leaves a series or an episode out: Cruncharr then downloads the series without registering or importing it. **Match automatically** takes a choice back.
+
 ## Background status
 
 Pending searches and imports survive restarts in `/config/sonarr-requests.json`. A worker checks them every ten seconds and retries failed requests after a minute. It waits for Sonarr to finish populating a newly added series before matching episodes. Only confirmed episode identities are searched; unmatched selections stay pending.

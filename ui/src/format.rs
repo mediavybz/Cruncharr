@@ -21,6 +21,15 @@ pub fn speed(bytes_per_second: f64, in_bits: bool) -> String {
     }
 }
 
+/// "1.4 GB", or nothing if the size is not known.
+pub fn size(bytes: f64) -> String {
+    match bytes {
+        bytes if bytes <= 0.0 => String::new(),
+        bytes if bytes < 1e9 => format!("{:.0} MB", (bytes / 1e6).max(1.0)),
+        bytes => format!("{:.1} GB", bytes / 1e9),
+    }
+}
+
 pub fn time_left(seconds: f64) -> String {
     let left = seconds.max(0.0) as u64;
     let (hours, minutes, seconds) = (left / 3600, left % 3600 / 60, left % 60);

@@ -110,6 +110,12 @@ pub struct Series {
     /// `Today`, a date such as `31.12.2026`, or empty.
     #[serde(rename = "SonarrNextAirDate", deserialize_with = "or_default")]
     pub next_air_date: String,
+    /// The user chose the series in Sonarr, or said that there is none.
+    #[serde(
+        rename = "SonarrMatchChosen",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub sonarr_is_chosen: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -198,6 +204,12 @@ pub struct Episode {
     pub sonarr_has_file: bool,
     #[serde(rename = "SonarrIsMonitored")]
     pub sonarr_is_monitored: bool,
+    /// The user chose the episode in Sonarr, or said that there is none.
+    #[serde(
+        rename = "SonarrMatchChosen",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub sonarr_is_chosen: bool,
 }
 
 /// One finished download.
@@ -302,6 +314,34 @@ impl Series {
         self.sonarr_id = Some(series.id);
         self.tvdb_id = Some(series.tvdb_id);
         self.sonarr_slug = series.title_slug.clone();
+    }
+
+    pub fn episode_mut(&mut self, season: &str, episode: &str) -> Option<&mut Episode> {
+        let seasons = self.seasons.iter_mut().filter(|item| item.id == season);
+        let mut episodes = seasons.flat_map(|season| &mut season.episodes);
+        episodes.find(|item| item.id == episode)
+    }
+
+    /// Links the show to this series, or to none. Matches in another series say nothing about it.
+    pub fn change_link(&mut self, series: Option<&sonarr::Series>) {
+        if self.sonarr_id != series.map(|series| series.id) {
+            for episode in self.episodes_mut() {
+                episode.unlink();
+                episode.sonarr_is_chosen = false;
+            }
+            self.sonarr_id = None;
+            self.tvdb_id = None;
+            self.sonarr_slug.clear();
+            self.next_air_date.clear();
+        }
+        if let Some(series) = series {
+            self.link(series);
+        }
+    }
+
+    /// Whether the user said that Sonarr does not have this show.
+    pub fn is_kept_out_of_sonarr(&self) -> bool {
+        self.sonarr_is_chosen && self.sonarr_id.is_none()
     }
 }
 

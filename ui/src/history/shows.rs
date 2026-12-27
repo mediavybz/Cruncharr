@@ -23,7 +23,9 @@ pub struct Show {
     pub seasons: Vec<Season>,
     #[serde(rename = "settingsOverride")]
     pub overrides: Overrides,
-    sonarr_series_id: String,
+    pub sonarr_series_id: String,
+    /// The user chose the series in Sonarr, or that there is none.
+    pub sonarr_match_chosen: bool,
     /// The name of the series in Sonarr.
     pub sonarr_slug_title: String,
     pub sonarr_next_air_date: String,
@@ -64,7 +66,9 @@ pub struct Episode {
     has_completed_artifact: bool,
     #[serde(rename = "isEpisodeAvailableOnStreamingService")]
     is_available: Option<bool>,
-    sonarr_episode_id: String,
+    pub sonarr_episode_id: String,
+    /// The user chose the episode in Sonarr, or that there is none.
+    pub sonarr_match_chosen: bool,
     sonarr_has_file: bool,
     sonarr_is_monitored: bool,
     /// Such as `S01E05`.
@@ -235,6 +239,20 @@ impl Episode {
         }
     }
 
+    /// Whether Sonarr may have the episode, but nobody knows which one it is.
+    pub fn is_unmatched(&self) -> bool {
+        self.sonarr_episode_id.is_empty() && !self.sonarr_match_chosen
+    }
+
+    /// What the button that changes the match says.
+    pub fn sonarr_match(&self) -> String {
+        match self {
+            _ if self.is_unmatched() => "No match in Sonarr. Choose one".to_owned(),
+            _ if self.sonarr_episode_id.is_empty() => "Left out of Sonarr. Change".to_owned(),
+            _ => format!("Sonarr: {}. Change", self.sonarr_season_episode_text),
+        }
+    }
+
     pub fn sonarr_badge(&self, is_sonarr_down: bool) -> Option<Badge> {
         if self.sonarr_episode_id.is_empty() {
             return None;
@@ -316,6 +334,17 @@ impl Show {
 
     pub fn is_in_sonarr(&self) -> bool {
         !self.sonarr_series_id.is_empty()
+    }
+
+    /// Whether some episode has no match in Sonarr that the user did not leave out.
+    pub fn has_unmatched_episodes(&self) -> bool {
+        self.is_in_sonarr() && self.episodes().any(Episode::is_unmatched)
+    }
+
+    /// Whether Sonarr waits for an episode that could be downloaded.
+    pub fn is_awaited_by_sonarr(&self) -> bool {
+        let is_awaited = |one: &Episode| one.sonarr_is_monitored && one.is_missing();
+        self.episodes().any(is_awaited)
     }
 
     /// How many episodes there is a file for.

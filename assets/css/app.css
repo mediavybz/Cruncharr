@@ -524,6 +524,7 @@ body {
 .header-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
 .header-btn.danger { color: var(--accent-red); }
 .header-btn.danger:hover:not(:disabled), .btn-icon.danger:hover:not(:disabled) { background: var(--error-soft); color: var(--accent-red); }
+.header-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
 .header-btn.small { min-height: 30px; padding: 4px 10px; gap: 6px; font-size: var(--text-xs); }
 .header-btn:disabled { background: var(--bg-tertiary); border-color: var(--border-color); color: var(--text-muted); }
 .btn-icon:disabled { opacity: 0.45; }
@@ -838,6 +839,7 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
 .queue-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
 .queue-filter .search-field { width: 260px; }
 .queue-filter .season-tabs { margin-bottom: 0; }
+.download-item .episode-check { align-self: center; }
 
 .download-item, .episode-multi-dub {
     display: flex;
@@ -985,12 +987,19 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
 .table-desc { color: var(--text-secondary); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
 .history-table .table-actions { text-align: right; }
 .table-actions .btn-icon + .btn-icon { margin-left: 4px; }
+.finished-languages { display: flex; flex-wrap: wrap; gap: 4px; max-width: 220px; }
+.finished-path { overflow-wrap: anywhere; }
+.show-more { margin-top: 16px; text-align: center; }
 
 .history-detail-header { display: flex; gap: 20px; margin-bottom: 20px; }
 .history-detail-poster { width: 120px; aspect-ratio: 2 / 3; align-self: flex-start; }
 .history-detail-info { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
 .history-detail-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
 .history-detail-meta { font-size: var(--text-sm); color: var(--text-secondary); }
+.history-detail-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.coming-up { display: grid; gap: 6px; margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--border-color); border-radius: var(--radius-md); font-size: var(--text-sm); }
+.coming-up-episode { display: flex; justify-content: space-between; gap: 12px; }
+.match-search { margin: 12px 0; }
 
 .history-season { border: 1px solid var(--border-color); border-radius: var(--radius-md); overflow: hidden; }
 .history-season + .history-season { margin-top: 10px; }
@@ -1006,7 +1015,8 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
 .history-episode-number { font-weight: 600; font-size: var(--text-sm); color: var(--text-secondary); }
 .history-episode-title { font-size: var(--text-sm); }
 .history-episode-langs { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
-.history-episode-actions { display: flex; gap: 2px; }
+.history-episode-actions { display: flex; gap: 2px; justify-content: flex-end; }
+.btn-icon.unmatched { color: var(--accent-yellow); }
 .history-episode .tooltip-container { order: 1; } /* last, so the state icons line up down the list */
 .episode-options-panel { display: grid; gap: 12px; justify-items: start; padding: 14px; border-top: 1px solid var(--border-color); background: var(--bg-tertiary); font-size: var(--text-sm); }
 .option-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -1243,6 +1253,7 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
     /* Thumbnail beside the title and actions, then progress and status across the full width. */
     .download-item { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px 12px; padding: 12px; }
     .download-content { display: contents; }
+    .download-item:has(> .episode-check) { grid-template-columns: auto 104px minmax(0, 1fr); }
     .download-item :is(.progress-container, .download-footer) { grid-column: 1 / -1; }
     .download-thumb, .episode-thumb { width: 104px; height: 58.5px; }
     .download-title { font-size: var(--text-base); }

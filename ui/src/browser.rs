@@ -9,7 +9,10 @@ use dioxus::web::WebEventExt;
 use futures_channel::oneshot;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Document, Element, Event, HtmlInputElement, KeyboardEvent, Storage, Window};
+use web_sys::{
+    Document, Element, Event, HtmlDocument, HtmlElement, HtmlInputElement, KeyboardEvent, Storage,
+    Window,
+};
 
 pub fn window() -> Window {
     web_sys::window().expect("the page runs in a browser")
@@ -169,6 +172,27 @@ pub fn scroll_to(element: &Element) {
     let options = web_sys::ScrollIntoViewOptions::new();
     options.set_block(web_sys::ScrollLogicalPosition::Center);
     element.scroll_into_view_with_scroll_into_view_options(&options);
+}
+
+/// Copies text. The newer way that browsers have for this does not work without HTTPS.
+pub fn copy(text: &str) -> bool {
+    let copied = || -> Result<bool, JsValue> {
+        let page: HtmlDocument = document().unchecked_into();
+        let body = page.body().ok_or(JsValue::NULL)?;
+        let before = page.active_element();
+        let field: HtmlInputElement = page.create_element("input")?.unchecked_into();
+        field.set_class_name("visually-hidden");
+        field.set_value(text);
+        body.append_child(&field)?;
+        field.select();
+        let is_copied = page.exec_command("copy");
+        field.remove();
+        if let Some(before) = before.and_then(|before| before.dyn_into::<HtmlElement>().ok()) {
+            before.focus()?;
+        }
+        is_copied
+    };
+    copied().unwrap_or(false)
 }
 
 /// Saves data as a file on this device.

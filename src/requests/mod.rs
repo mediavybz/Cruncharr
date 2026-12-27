@@ -19,7 +19,7 @@ use tokio::sync::Mutex;
 use crate::catalog::Episode;
 use crate::config::{self, ConfigStore};
 use crate::crunchyroll::Catalog;
-use crate::history::{self, History};
+use crate::history::{self, Choice, History};
 use crate::moment;
 use crate::sonarr::titles::TitleIndex;
 use crate::sonarr::{Age, Identities, Import, Series, Sonarr, SEARCH_LASTS};
@@ -275,6 +275,9 @@ impl Requests {
                 ..std::mem::take(episode)
             };
         }
+        if self.history.is_kept_out_of_sonarr(episode)? {
+            return Err("History says that this series is not in Sonarr.".into());
+        }
         let series_id = episode.series_id.clone().unwrap_or_default();
         if is_missing(&series_id) || is_missing(&episode.series_title) {
             return Err("Crunchyroll does not say which series this episode belongs to.".into());
@@ -295,6 +298,9 @@ impl Requests {
         );
 
         let title = &episode.series_title;
+        let show = self.history.show(&series_id)?;
+        let show = show.filter(|show| show.sonarr_is_chosen);
+        let tvdb_id = tvdb_id.or(show.and_then(|show| show.tvdb_id));
         let series = self.find_or_add(&request, title, tvdb_id).await?;
         if premium && settings.sonarr.unmonitor_premium_requests {
             self.sonarr.set_series_monitored(series.id, false).await?;
@@ -356,15 +362,11 @@ impl Requests {
         tvdb_id: Option<i32>,
     ) -> Result<Series, Refused> {
         let library = self.sonarr.library().await?;
-        let linked = library
-            .iter()
-            .find(|series| series.tvdb_id > 0 && series.tvdb_id == request.tvdb_id)
-            .cloned();
-        let known = match (linked, tvdb_id) {
+        let wanted = tvdb_id.unwrap_or(request.tvdb_id);
+        let is_wanted = |series: &&Series| series.tvdb_id > 0 && series.tvdb_id == wanted;
+        let known = match (library.iter().find(is_wanted).cloned(), tvdb_id) {
             (None, None) => self.identities.resolve(&request.series_id, title).await?,
-            (linked, chosen) => {
-                linked.filter(|series| chosen.is_none_or(|chosen| series.tvdb_id == chosen))
-            }
+            (known, _) => known,
         };
         if let Some(series) = known {
             return Ok(series);
@@ -392,6 +394,44 @@ impl Requests {
             year: series.year,
         });
         Err(Refused::Ambiguous(candidates.collect()))
+    }
+
+    /// Links a show in History as the user says, together with the files that still have to be
+    /// imported for it.
+    pub async fn choose_series(&self, show_id: &str, choice: Choice<i32>) -> Result<(), String> {
+        let library = self.sonarr.library().await?;
+        let find = |id: Option<i32>| library.iter().find(|series| Some(series.id) == id);
+        let choice = match choice {
+            Choice::Automatic => Choice::Automatic,
+            Choice::Nothing => Choice::Nothing,
+            Choice::This(id) => {
+                let series = find(Some(id));
+                Choice::This(series.ok_or("Sonarr no longer has this series.")?)
+            }
+        };
+        let mut requests = self.requests.lock().await;
+        let requests = self.load(&mut requests)?;
+        self.history.choose_series(show_id, choice)?;
+        self.history.link_shows(false).await?;
+        let show = self.history.show(show_id)?;
+
+        let server = self.server();
+        let is_same = |r: &Request| r.server == server && r.series_id == show_id;
+        if show
+            .as_ref()
+            .is_some_and(|show| show.is_kept_out_of_sonarr())
+        {
+            requests.retain(|request| !is_same(request));
+        } else if let Some(series) = find(show.and_then(|show| show.sonarr_id)) {
+            for request in requests.iter_mut().filter(|request| is_same(request)) {
+                request.sonarr_series_id = series.id;
+                request.tvdb_id = series.tvdb_id;
+                request.needs_episode_match = true;
+                request.retry_soon();
+            }
+        }
+        self.file.write(requests)?;
+        self.history.link_episodes(show_id, true).await
     }
 
     /// Makes sure that History has the episodes of the show, which are compared with Sonarr's.

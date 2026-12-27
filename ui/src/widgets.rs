@@ -5,6 +5,7 @@ use dioxus::web::WebEventExt;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlOptionElement, HtmlSelectElement};
 
+use crate::app::use_app;
 use crate::browser;
 use crate::http;
 use crate::icons::{self, icon, Symbol};
@@ -177,6 +178,26 @@ pub fn IconButton(
             disabled,
             onclick: move |event| onclick.call(event),
             {icon(symbol)}
+        }
+    }
+}
+
+/// Copies a text, such as the title of a show.
+#[component]
+pub fn CopyButton(text: String, what: &'static str) -> Element {
+    let app = use_app();
+    rsx! {
+        IconButton {
+            symbol: icons::COPY,
+            title: "Copy {what.to_lowercase()}",
+            onclick: move |event: MouseEvent| {
+                event.stop_propagation();
+                if browser::copy(&text) {
+                    app.succeed(format!("{what} copied"));
+                } else {
+                    app.fail("The browser did not allow copying");
+                }
+            },
         }
     }
 }

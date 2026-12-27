@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::config::Config;
+use crate::history::Choice;
 use crate::test_support::crunchyroll::{season, FakeCrunchyroll, Show};
 use crate::test_support::sonarr::{series, FakeSonarr};
 use crate::test_support::StandIn;
@@ -577,4 +578,37 @@ async fn turning_the_setting_off_releases_everything() {
     fixture.service.config.update(change).unwrap();
     holds.update(ids(&["E1"]), ids(&[])).await.unwrap();
     assert!(fixture.fake.state().unmonitored.is_empty());
+}
+
+#[tokio::test]
+async fn a_file_goes_to_the_series_that_the_user_chooses() {
+    let fixture = Fixture::with_matched_show().await;
+    let mut other = series();
+    other["id"] = json!(43);
+    other["tvdbId"] = json!(200);
+    other["title"] = json!("Another Name");
+    fixture.fake.state().library.push(other);
+    fixture.sonarr.forget();
+    fixture.register("E1", "episode.mkv").await;
+    let choose = |choice| fixture.requests.choose_series("SHOW", choice);
+    choose(Choice::This(43)).await.unwrap();
+    fixture.requests.synchronize().await.unwrap();
+    let file = &fixture.commands()[0]["files"][0];
+    assert_eq!(
+        (&file["seriesId"], &file["episodeIds"]),
+        (&json!(43), &json!([101]))
+    );
+
+    // The next episode is requested in the same series.
+    let show = || fixture.history.show("SHOW").unwrap().unwrap().sonarr_id;
+    fixture.prepare("E2", true).await.unwrap();
+    assert_eq!(
+        (show(), fixture.request().await.sonarr_series_id),
+        (Some(43), 43)
+    );
+
+    choose(Choice::Nothing).await.unwrap();
+    assert!(fixture.requests.status().await.unwrap().is_empty());
+    assert!(fixture.prepare("E2", false).await.is_err());
+    assert_eq!(show(), None);
 }

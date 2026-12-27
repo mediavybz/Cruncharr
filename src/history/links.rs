@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use chrono::Utc;
 
 use super::matching::{guess_episode, is_film, match_episodes};
-use super::{History, Series};
+use super::{History, Place, Series};
 use crate::catalog;
 use crate::sonarr::titles::TitleIndex;
 use crate::sonarr::{self, Age};
@@ -27,6 +27,26 @@ pub struct CurrentFiles {
     pub unavailable: HashMap<i32, String>,
 }
 
+/// What the user says about a show or an episode in Sonarr.
+#[derive(Debug, Clone, Copy)]
+pub enum Choice<T> {
+    /// Cruncharr finds it.
+    Automatic,
+    /// Sonarr does not have it.
+    Nothing,
+    This(T),
+}
+
+impl<T> Choice<T> {
+    fn chosen(self) -> (Option<T>, bool) {
+        match self {
+            Self::Automatic => (None, false),
+            Self::Nothing => (None, true),
+            Self::This(target) => (Some(target), true),
+        }
+    }
+}
+
 impl History {
     /// Looks for the shows that are not linked yet. `renew` also updates the ids of the others.
     pub async fn link_shows(&self, renew: bool) -> Result<SeriesMatches, String> {
@@ -44,8 +64,8 @@ impl History {
         let mut found = HashMap::new();
         let mut unverified = 0;
         for show in self.shows()? {
-            let is_wanted = show.sonarr_id.is_none() && !show.is_artist();
-            if !is_wanted {
+            let is_open = show.sonarr_id.is_none() && !show.sonarr_is_chosen;
+            if !is_open || show.is_artist() {
                 continue;
             }
             let mut series = index.find(&show.title).cloned();
@@ -74,6 +94,7 @@ impl History {
             };
             for show in shows.iter_mut().filter(|show| !show.is_artist()) {
                 let series = match show.sonarr_id {
+                    None if show.sonarr_is_chosen => None,
                     None => found.get(&(show.id.clone(), show.title.clone())),
                     Some(id) if renew => library.iter().find(|series| series.id == id),
                     Some(_) => None,
@@ -137,6 +158,11 @@ impl History {
         episode: &catalog::Episode,
     ) -> Result<(Option<sonarr::Series>, Option<sonarr::Episode>), String> {
         let show_id = episode.series_id.as_deref().unwrap_or_default();
+        let show = self.show(show_id)?.filter(|show| show.sonarr_is_chosen);
+        let chosen_series = show.as_ref().map(|show| show.sonarr_id);
+        if chosen_series == Some(None) {
+            return Ok((None, None));
+        }
         let link = || -> Result<_, String> {
             let show = self.show(show_id)?;
             let known = show.as_ref().and_then(|show| {
@@ -165,7 +191,15 @@ impl History {
 
         let guess = async {
             let title = &episode.series_title;
-            let Some(series) = self.identities.resolve(show_id, title).await? else {
+            let series = match chosen_series {
+                Some(id) => {
+                    let library = self.sonarr.series().await?;
+                    let mut library = library.iter();
+                    library.find(|series| Some(series.id) == id).cloned()
+                }
+                None => self.identities.resolve(show_id, title).await?,
+            };
+            let Some(series) = series else {
                 return Ok((None, None));
             };
             let episodes = self.sonarr.episodes(series.id, Age::Names).await?;
@@ -199,7 +233,7 @@ impl History {
         Ok(None)
     }
 
-    /// Links a show to the series the user chose.
+    /// Links a show to the series it was requested in.
     pub fn set_sonarr_series(
         &self,
         series_id: &str,
@@ -207,12 +241,71 @@ impl History {
     ) -> Result<(), String> {
         self.shows.change_saved(|shows| {
             if let Some(show) = shows.iter_mut().find(|show| show.id == series_id) {
-                if show.sonarr_id != Some(series.id) {
-                    show.episodes_mut().for_each(|episode| episode.unlink());
-                }
-                show.link(series);
+                show.sonarr_is_chosen &= show.sonarr_id.is_some();
+                show.change_link(Some(series));
             }
             Ok(())
+        })
+    }
+
+    /// Links a show as the user says. Later matching does not change it.
+    pub fn choose_series(
+        &self,
+        show_id: &str,
+        choice: Choice<&sonarr::Series>,
+    ) -> Result<(), String> {
+        let (series, is_chosen) = choice.chosen();
+        self.shows.change_saved(|shows| {
+            let show = shows.iter_mut().find(|show| show.id == show_id);
+            let show = show.ok_or("This series is not in History.")?;
+            show.change_link(series);
+            show.sonarr_is_chosen = is_chosen;
+            Ok(())
+        })
+    }
+
+    /// Links an episode as the user says. Later matching does not change it.
+    pub async fn choose_episode(
+        &self,
+        place: Place<'_>,
+        choice: Choice<i32>,
+    ) -> Result<(), String> {
+        let series = self.show(place.series)?.and_then(|show| show.sonarr_id);
+        let series = series.ok_or("This series is not matched with Sonarr.")?;
+        let targets = self.sonarr.episodes(series, Age::Now).await?;
+        let (id, is_chosen) = choice.chosen();
+        let target = targets.iter().find(|target| Some(target.id) == id);
+        if id.is_some() && target.is_none() {
+            return Err("Sonarr no longer has this episode.".into());
+        }
+        self.shows.change_saved(|shows| {
+            let is_same =
+                |show: &&mut Series| show.id == place.series && show.sonarr_id == Some(series);
+            let show = shows.iter_mut().find(is_same);
+            let episode = show.and_then(|show| show.episode_mut(place.season, place.episode));
+            let episode = episode.ok_or("This episode is not in History.")?;
+            match target {
+                Some(target) => episode.link(target),
+                None => episode.unlink(),
+            }
+            episode.sonarr_is_chosen = is_chosen;
+            Ok(())
+        })?;
+        match is_chosen {
+            true => Ok(()),
+            false => self.link_episodes(place.series, false).await,
+        }
+    }
+
+    /// Whether the user said that the show of this episode is not in Sonarr.
+    pub fn is_kept_out_of_sonarr(&self, episode: &catalog::Episode) -> Result<bool, String> {
+        let is_same = |show: &Series| match episode.series_id.as_deref() {
+            Some(id) if !id.is_empty() => show.id == id,
+            _ => show.episodes().any(|known| known.id == episode.id),
+        };
+        self.shows.read(|shows| {
+            let mut shows = shows.iter().filter(|show| show.is_kept_out_of_sonarr());
+            shows.any(is_same)
         })
     }
 

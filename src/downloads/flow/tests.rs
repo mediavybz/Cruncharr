@@ -9,6 +9,7 @@ use super::super::{tools, MemoryBudget, News};
 use super::*;
 use crate::catalog::EpisodeVersion;
 use crate::config::Config;
+use crate::history::Choice;
 use crate::sonarr::Identities;
 use crate::test_support::crunchyroll::{season, FakeCrunchyroll, Show};
 use crate::test_support::sonarr::{series, FakeSonarr};
@@ -734,4 +735,19 @@ async fn an_episode_without_all_languages_can_be_refused() {
         "{failed:?}"
     );
     assert_eq!(fixture.fetched(), 0);
+}
+
+#[tokio::test]
+async fn a_show_that_the_user_keeps_out_of_sonarr_is_only_downloaded() {
+    let fixture = fixture(|config| {
+        config.sonarr.enabled = true;
+        config.sonarr.auto_add_series = true;
+    });
+    fixture.sonarr.state().library = vec![series()];
+    let history = &fixture.app.history;
+    history.refresh("SHOW", None).await.unwrap();
+    history.choose_series("SHOW", Choice::Nothing).unwrap();
+    let finished = fixture.download(queued("E1")).await.unwrap();
+    assert!(!finished.is_old);
+    assert!(fixture.sonarr.state().writes.is_empty());
 }

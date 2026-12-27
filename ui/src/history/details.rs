@@ -8,6 +8,7 @@ use serde_json::json;
 
 use super::overrides::{open_for_season, open_for_show};
 use super::shows::{plain_dubs, Episode, Rules, Season, Show, State};
+use super::sonarr::{choose_for_episode, choose_for_show, ComingUp};
 use super::{add_all, load_show, match_episodes, refresh_show, remove};
 use crate::app::use_app;
 use crate::browser::{run, use_work};
@@ -16,7 +17,7 @@ use crate::icons::{self, icon};
 use crate::library::SonarrBadge;
 use crate::requests::{add_one, submit};
 use crate::schedule::ScheduleButton;
-use crate::widgets::{loading, Artwork, Empty, IconButton};
+use crate::widgets::{loading, Artwork, CopyButton, Empty, IconButton};
 use crate::{http, languages, suggestion};
 
 #[component]
@@ -43,6 +44,12 @@ pub fn HistoryDialog(series: String) -> Element {
         let show = show.clone();
         Callback::new(move |()| work(app, &show))
     };
+    let has_sonarr = app.settings.read().is_on("sonarr.enabled");
+    let sonarr_match = match (show.is_in_sonarr(), show.sonarr_match_chosen) {
+        (true, _) => format!("Sonarr: {}", show.sonarr_slug_title),
+        (false, true) => "Left out of Sonarr".to_owned(),
+        (false, false) => "Not matched in Sonarr".to_owned(),
+    };
     let footer = rsx! {
         button { class: "header-btn desktop-only", onclick: move |_| app.close_dialog(), "Close" }
         {button(icons::REFRESH, "Refresh", "", with_show(|app, show| {
@@ -67,10 +74,19 @@ pub fn HistoryDialog(series: String) -> Element {
                         if show.has_new_episodes {
                             span { class: "badge badge-new", "New" }
                         }
+                        CopyButton { text: show.name(), what: "Title" }
                     }
                     div { class: "history-detail-meta", "{show.description}" }
-                    ScheduleButton { series: show.id.clone() }
+                    div { class: "history-detail-actions",
+                        ScheduleButton { series: show.id.clone() }
+                        if has_sonarr {
+                            {button(icons::LINK, &sonarr_match, "", with_show(choose_for_show))}
+                        }
+                    }
                 }
+            }
+            if has_sonarr && show.is_in_sonarr() {
+                ComingUp { sonarr_series: show.sonarr_series_id.clone() }
             }
             for (place, season) in show.seasons.iter().enumerate() {
                 SeasonPart { key: "{season.id}", show: show.clone(), place, rules }
@@ -176,6 +192,17 @@ fn EpisodeRow(show: Rc<Show>, season: String, episode: Episode, rules: Memo<Rule
                 }
             }
             div { class: "history-episode-actions",
+                if show.is_in_sonarr() {
+                    IconButton {
+                        symbol: icons::LINK,
+                        title: episode.sonarr_match(),
+                        class: if episode.is_unmatched() { "unmatched" } else { "" },
+                        onclick: {
+                            let (show, season, episode) = (show.clone(), season.clone(), episode.clone());
+                            move |_| choose_for_episode(app, &show, &season, &episode)
+                        },
+                    }
+                }
                 if !episode.has_file() && !is_sonarr_down {
                     IconButton {
                         symbol: icons::SLIDERS,

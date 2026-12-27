@@ -163,7 +163,9 @@ async fn add(
     let mut episode = wanted.into_episode()?;
     let episode_id = episode.id.clone();
 
-    if is_for_sonarr && (!has_premium || sonarr.auto_add_series) {
+    let is_kept_out = || state.history.is_kept_out_of_sonarr(&episode);
+    let adds_series = is_for_sonarr && sonarr.auto_add_series;
+    if is_for_sonarr && !has_premium || adds_series && !is_kept_out().map_err(ApiError::internal)? {
         let prepared = state.requests.prepare(&mut episode, has_premium, tvdb_id);
         let prepared = match prepared.await {
             Ok(prepared) => prepared,

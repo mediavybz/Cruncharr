@@ -6,7 +6,7 @@ use crate::account::SignIn;
 use crate::add_download::{Music, MusicDialog};
 use crate::app::use_app;
 use crate::browser;
-use crate::history::{HistoryDialog, OverridesDialog, OverridesOf};
+use crate::history::{HistoryDialog, MatchDialog, MatchOf, OverridesDialog, OverridesOf};
 use crate::icons;
 use crate::requests::{Choice, ChoiceDialog};
 use crate::seasons::ShowDialog;
@@ -25,6 +25,8 @@ pub enum Dialog {
         title: String,
     },
     History(String),
+    /// Which series or episode in Sonarr belongs to one in the History.
+    Match(MatchOf),
     Overrides(OverridesOf),
     Preset,
 }
@@ -41,6 +43,7 @@ pub fn Dialogs() -> Element {
         Dialog::Music(videos) => rsx! { MusicDialog { videos } },
         Dialog::Show { id, title } => rsx! { ShowDialog { id, title } },
         Dialog::History(series) => rsx! { HistoryDialog { series } },
+        Dialog::Match(of) => rsx! { MatchDialog { of } },
         Dialog::Overrides(of) => rsx! { OverridesDialog { of } },
         Dialog::Preset => rsx! { PresetDialog {} },
     }

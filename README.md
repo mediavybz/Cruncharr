@@ -178,7 +178,7 @@ The backend exposes a REST API at `http://localhost:8585/api/v1/`:
 - **Sign-in**: Confirm a code on Crunchyroll's website, or use email and password; the session is renewed automatically
 - **Library**: Select episodes with multi-track support and concurrent processing with progress tracking
 - **Queue**: Add episodes to a queue, optional automatic processing, filters, and a choice of what comes next
-- **History**: Track your catalog, Sonarr integration, refresh series data, filter by progress and dub language
+- **History**: Track your catalog, Sonarr integration with matches you can correct, refresh series data, filter by progress and dub language, list every finished download
 - **Calendar**: View upcoming release schedule
 - **Endpoints**: Configurable device endpoints (Android TV, Web, Console) with working defaults
 - **Languages**: Select audio and subtitle languages (default: Japanese audio, English subtitles)

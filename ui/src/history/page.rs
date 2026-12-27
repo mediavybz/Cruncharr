@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use dioxus::prelude::*;
 
+use super::finished::FinishedList;
 use super::overrides::open_for_show;
 use super::shows::{Rules, Show};
 use super::{
@@ -24,6 +25,7 @@ const SHOWN_IN_POPUP: usize = 10;
 enum View {
     Posters,
     Table,
+    Downloads,
 }
 
 // Kept for as long as the page is open.
@@ -109,7 +111,9 @@ pub fn HistoryPage() -> Element {
         ),
     ];
     let history = app.history.read();
+    let lists_shows = VIEW() != View::Downloads;
     let content = match &history.shows {
+        _ if !lists_shows => rsx! { FinishedList { filter: FILTER.read().clone() } },
         None if history.has_failed => rsx! {
             LoadFailure { title: "Failed to load history", onretry: move |_| run(poll(app)) }
         },
@@ -160,13 +164,14 @@ pub fn HistoryPage() -> Element {
         {title("History", "Download history and tracked series")}
         div { class: "history-toolbar",
             Search {}
-            Choices {}
-            button {
-                class: "header-btn",
-                title: "Check Crunchyroll again for the series shown below",
-                onclick: move |_| run(refresh_shows(app, shown.peek().clone())),
-                {icon(icons::REFRESH)}
-                " Refresh"
+            Choices { has_progress: lists_shows }
+            if lists_shows {
+                button {
+                    class: "header-btn",
+                    title: "Check Crunchyroll again for the series shown below",
+                    onclick: move |_| run(refresh_shows(app, shown.peek().clone())),
+                    {icon(icons::REFRESH)}
+                    " Refresh"
             }
             button {
                 class: "header-btn",
@@ -183,15 +188,21 @@ pub fn HistoryPage() -> Element {
             }
             Menu { symbol: icons::LINK, name: "Sonarr", actions: sonarr_actions }
             Menu { symbol: icons::WRENCH, name: "Maintain", actions: maintain_actions }
+            }
             div { class: "history-view-options",
-                Menu { symbol: icons::SORT, name: "Sort", actions: sort_actions }
+                if lists_shows {
+                    Menu { symbol: icons::SORT, name: "Sort", actions: sort_actions }
+                }
                 div { class: "segmented", role: "group", "aria-label": "History view",
                     {view_button(View::Posters, icons::GRID, "Posters")}
                     {view_button(View::Table, icons::LIST, "Table")}
+                    {view_button(View::Downloads, icons::DOWNLOAD, "Downloads")}
                 }
             }
         }
-        div { id: "history-status", class: "history-status", role: "status", {note(app)} }
+        if lists_shows {
+            div { id: "history-status", class: "history-status", role: "status", {note(app)} }
+        }
         div { id: "history-content", {content} }
     }
 }
@@ -210,7 +221,7 @@ fn view_button(view: View, symbol: Symbol, name: &str) -> Element {
 }
 
 #[component]
-fn Choices() -> Element {
+fn Choices(has_progress: bool) -> Element {
     let app = use_app();
     let offered = use_memo(move || {
         let history = app.history.read();
@@ -228,17 +239,19 @@ fn Choices() -> Element {
     let has_sonarr = app.settings.read().is_on("sonarr.enabled");
     let progress = Progress::ALL
         .into_iter()
-        .filter(|(progress, _)| has_sonarr || *progress != Progress::NotInSonarr);
+        .filter(|(progress, _)| has_sonarr || !progress.needs_sonarr());
     rsx! {
-        select {
-            class: "form-select",
-            "aria-label": "Progress",
-            onchange: move |event| {
-                let chosen = Progress::ALL.into_iter().find(|(_, name)| *name == event.value());
-                FILTER.write().progress = chosen.map(|(progress, _)| progress).unwrap_or_default();
-            },
-            for (progress, name) in progress {
-                option { value: name, selected: filter.progress == progress, "{name}" }
+        if has_progress {
+            select {
+                class: "form-select",
+                "aria-label": "Progress",
+                onchange: move |event| {
+                    let chosen = Progress::ALL.into_iter().find(|(_, name)| *name == event.value());
+                    FILTER.write().progress = chosen.map(|(progress, _)| progress).unwrap_or_default();
+                },
+                for (progress, name) in progress {
+                    option { value: name, selected: filter.progress == progress, "{name}" }
+                }
             }
         }
         select {
@@ -290,7 +303,7 @@ fn Search() -> Element {
                     div { class: "search-active-dot" }
                 }
             }
-            if is_open() {
+            if is_open() && VIEW() != View::Downloads {
                 div { class: "search-popup", id: "history-search-popup",
                     for show in found.iter().copied() {
                         div {
@@ -384,7 +397,9 @@ fn ShowRow(show: Rc<Show>, rules: Memo<Rules>) -> Element {
             td { "data-label": "Status", span { class, "{state}" } }
             td { "data-label": "Sonarr", title: "{show.sonarr_slug_title}",
                 if sonarr.is_empty() {
-                    span { class: "hint", "Not matched" }
+                    span { class: "hint",
+                        if show.sonarr_match_chosen { "Left out" } else { "Not matched" }
+                    }
                 } else {
                     "{sonarr}"
                 }

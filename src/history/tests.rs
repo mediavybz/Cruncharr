@@ -583,3 +583,57 @@ async fn what_sonarr_has_is_asked_when_it_matters() {
     let files = history.current_files(&mut shows, Age::Now).await;
     assert!(files.episodes.is_empty() && files.unavailable.contains_key(&42));
 }
+
+#[tokio::test]
+async fn matches_that_the_user_chose_are_kept() {
+    let series = json!([{"id": 42, "title": "The Example", "tvdbId": 100},
+                        {"id": 7, "title": "Something Else", "tvdbId": 200}]);
+    let (service, history, _) = with_sonarr(&["The Example"], series);
+    let library = service.sonarr().series().await.unwrap();
+    let linked = || {
+        let show = history.show("The Example").unwrap().unwrap();
+        let episode = show.episodes().next().unwrap().sonarr_id;
+        (show.sonarr_id, episode)
+    };
+    let match_again = || async {
+        history.link_shows(true).await.unwrap();
+        history.link_episodes("The Example", true).await.unwrap();
+    };
+    match_again().await;
+    assert_eq!(linked(), (Some(42), Some(101)));
+
+    let place = Place {
+        series: "The Example",
+        ..PLACE
+    };
+    let choose = |choice| history.choose_episode(place, choice);
+    choose(Choice::This(103)).await.unwrap();
+    match_again().await;
+    assert_eq!(linked(), (Some(42), Some(103)));
+    assert!(choose(Choice::This(999)).await.is_err());
+    choose(Choice::Automatic).await.unwrap();
+    assert_eq!(linked(), (Some(42), Some(101)));
+
+    let choose = |choice| history.choose_series("The Example", choice).unwrap();
+    choose(Choice::This(&library[1]));
+    assert_eq!(linked(), (Some(7), None));
+    history.link_shows(true).await.unwrap();
+    assert_eq!(linked(), (Some(7), None));
+
+    choose(Choice::Nothing);
+    match_again().await;
+    assert_eq!(linked(), (None, None));
+    let queued = catalog::Episode {
+        series_id: Some("The Example".into()),
+        series_title: "The Example".into(),
+        title: "An Adventure with Character 1".into(),
+        ..episode("E1")
+    };
+    assert_eq!(history.find_in_sonarr(&queued).await, Ok((None, None)));
+    assert_eq!(history.is_kept_out_of_sonarr(&queued), Ok(true));
+
+    choose(Choice::Automatic);
+    match_again().await;
+    assert_eq!(linked(), (Some(42), Some(101)));
+    assert_eq!(history.is_kept_out_of_sonarr(&queued), Ok(false));
+}

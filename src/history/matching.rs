@@ -67,6 +67,11 @@ pub fn match_episodes(
     sonarr_title: &str,
     anew: bool,
 ) {
+    for episode in series.episodes_mut() {
+        // What the user chose may be gone. The episode is then looked for like any other.
+        let is_there = |id| targets.iter().any(|target| target.id == id);
+        episode.sonarr_is_chosen &= episode.sonarr_id.is_none_or(is_there);
+    }
     let links = Matching::new(series, targets).run(sonarr_title, anew);
     for (episode, link) in series.episodes_mut().zip(links) {
         match link {
@@ -141,6 +146,7 @@ impl<'a> Matching<'a> {
     }
 
     fn run(mut self, sonarr_title: &str, anew: bool) -> Vec<Option<usize>> {
+        self.keep_choices();
         if !anew {
             self.keep_links();
         }
@@ -163,9 +169,14 @@ impl<'a> Matching<'a> {
         self.sources[source].text.similarity(&self.texts[target])
     }
 
+    /// Whether an episode still has to be found. The user may have said that there is none.
+    fn is_open(&self, source: usize) -> bool {
+        self.links[source].is_none() && !self.sources[source].episode.sonarr_is_chosen
+    }
+
     fn unmatched(&self) -> Vec<usize> {
         let all = 0..self.sources.len();
-        all.filter(|source| self.links[*source].is_none()).collect()
+        all.filter(|source| self.is_open(*source)).collect()
     }
 
     fn link(&mut self, source: usize, target: usize) {
@@ -175,11 +186,22 @@ impl<'a> Matching<'a> {
     }
 
     fn link_if_free(&mut self, source: usize, target: usize) -> bool {
-        let is_free = self.links[source].is_none() && !self.taken.contains(&target);
+        let is_free = self.is_open(source) && !self.taken.contains(&target);
         if is_free {
             self.link(source, target);
         }
         is_free
+    }
+
+    fn keep_choices(&mut self) {
+        for source in 0..self.sources.len() {
+            let episode = self.sources[source].episode;
+            let chosen = episode.sonarr_id.filter(|_| episode.sonarr_is_chosen);
+            let target = self.targets.iter().position(|t| Some(t.id) == chosen);
+            if let Some(target) = target {
+                self.link(source, target);
+            }
+        }
     }
 
     fn keep_links(&mut self) {
@@ -337,7 +359,7 @@ impl<'a> Matching<'a> {
         for &(source, number) in &numbered {
             // A recap can repeat the number of an episode. Such numbers prove nothing.
             let is_repeated = numbered.iter().filter(|(_, n)| *n == number).count() > 1;
-            if is_repeated || self.links[source].is_some() {
+            if is_repeated || !self.is_open(source) {
                 continue;
             }
             let has_number = |target: &sonarr::Episode| {
@@ -485,8 +507,7 @@ impl<'a> Matching<'a> {
             .map(|season| {
                 let is_regular = is_regular(season);
                 let may_be_special = |source: &usize| {
-                    self.links[*source].is_none()
-                        && (self.sources[*source].is_special || !is_regular)
+                    self.is_open(*source) && (self.sources[*source].is_special || !is_regular)
                 };
                 let mut group: Vec<_> = season.clone().filter(may_be_special).collect();
                 group.sort_by(|a, b| self.compare_places(*a, *b));
@@ -562,7 +583,7 @@ impl<'a> Matching<'a> {
     /// Two words such as "First Guardian" are too few to go by. They are enough if the episodes
     /// before and after leave exactly one special for this one.
     fn match_between_neighbours(&mut self, source: usize) {
-        if self.links[source].is_some() {
+        if !self.is_open(source) {
             return;
         }
         let mut season: Vec<_> = self.seasons[self.sources[source].season].clone().collect();

@@ -1,9 +1,11 @@
 //! The shows Cruncharr keeps track of.
 
 mod details;
+mod finished;
 mod overrides;
 mod page;
 mod shows;
+mod sonarr;
 
 use std::rc::Rc;
 
@@ -15,6 +17,7 @@ pub use details::HistoryDialog;
 pub use overrides::{OverridesDialog, OverridesOf};
 pub use page::HistoryPage;
 use shows::Show;
+pub use sonarr::{MatchDialog, MatchOf};
 
 use crate::app::App;
 use crate::browser::{confirm, run};
@@ -413,16 +416,24 @@ enum Progress {
     Complete,
     New,
     NotInSonarr,
+    Unmatched,
+    Awaited,
 }
 
 impl Progress {
-    const ALL: [(Self, &'static str); 5] = [
+    const ALL: [(Self, &'static str); 7] = [
         (Self::Any, "All series"),
         (Self::Missing, "Missing episodes"),
         (Self::Complete, "Complete"),
         (Self::New, "New episodes"),
         (Self::NotInSonarr, "Not in Sonarr"),
+        (Self::Unmatched, "Unmatched episodes in Sonarr"),
+        (Self::Awaited, "Missing, monitored in Sonarr"),
     ];
+
+    fn needs_sonarr(self) -> bool {
+        matches!(self, Self::NotInSonarr | Self::Unmatched | Self::Awaited)
+    }
 }
 
 impl Filter {
@@ -433,6 +444,8 @@ impl Filter {
             Progress::Complete => show.is_complete(rules),
             Progress::New => show.has_new_episodes,
             Progress::NotInSonarr => !show.is_in_sonarr(),
+            Progress::Unmatched => show.has_unmatched_episodes(),
+            Progress::Awaited => show.is_awaited_by_sonarr(),
         };
         is_wanted && show.has_text(&self.text) && (self.dub.is_empty() || show.is_dubbed(&self.dub))
     }
@@ -463,6 +476,26 @@ mod tests {
         assert!(!shows("", "de-DE", Progress::Any));
         assert!(!shows("", "", Progress::Complete) && !shows("", "", Progress::New));
         assert!(shows("", "", Progress::NotInSonarr));
+    }
+
+    #[test]
+    fn the_filter_finds_what_is_open_in_sonarr() {
+        let shows = |episode: Value, progress| {
+            let show = json!({"sonarrSeriesId": "7", "seasons": [{"episodes": [episode]}]});
+            let show: Show = serde_json::from_value(show).unwrap();
+            let filter = Filter {
+                progress,
+                ..Filter::default()
+            };
+            filter.shows(&show, &shows::Rules::default())
+        };
+        let matched = json!({"episodeId": "G1", "sonarrEpisodeId": "5", "sonarrIsMonitored": true});
+        assert!(!shows(matched.clone(), Progress::Unmatched));
+        assert!(shows(matched, Progress::Awaited));
+        assert!(shows(json!({"episodeId": "G1"}), Progress::Unmatched));
+        assert!(!shows(json!({"episodeId": "G1"}), Progress::Awaited));
+        let left_out = json!({"episodeId": "G1", "sonarrMatchChosen": true});
+        assert!(!shows(left_out, Progress::Unmatched));
     }
 
     #[test]

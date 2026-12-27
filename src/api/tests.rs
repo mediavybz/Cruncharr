@@ -1,6 +1,7 @@
 //! Requests against the whole server, with stand-ins for Crunchyroll and Sonarr.
 
 use axum::body::Body;
+use axum::http::request::Builder;
 use axum::http::Request;
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -46,11 +47,20 @@ async fn fixture(has_premium: bool) -> Fixture {
 }
 
 impl Fixture {
+    async fn get(&self, path: &str) -> (StatusCode, Value) {
+        self.send(Request::get(path), Body::empty()).await
+    }
+
     async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
-        let request = Request::post(path)
+        self.send(Request::post(path), Body::from(body.to_string()))
+            .await
+    }
+
+    async fn send(&self, request: Builder, body: Body) -> (StatusCode, Value) {
+        let request = request
             .header("host", "localhost")
             .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))
+            .body(body)
             .unwrap();
         let app = router(self.state.clone(), Guards::from_env());
         let answer = app.oneshot(request).await.unwrap();
@@ -151,4 +161,43 @@ async fn a_file_in_sonarr_is_only_replaced_if_the_user_wants_that() {
         );
         assert!(fixture.sonarr.state().written("POST command").is_empty());
     }
+}
+
+#[tokio::test]
+async fn the_user_can_correct_a_match_with_sonarr() {
+    let fixture = fixture(true).await;
+    fixture.uses_sonarr(|sonarr| sonarr.auto_add_series = true);
+    let (_, answer) = fixture
+        .post("/api/v1/queue", json!({"episodeId": "GEPISODE1"}))
+        .await;
+    assert_eq!(answer["added"], true);
+    let (_, series) = fixture.get("/api/v1/sonarr/series").await;
+    assert_eq!(series[0]["title"], "The Example");
+    let (_, episodes) = fixture.get("/api/v1/sonarr/series/42/episodes").await;
+    assert_eq!(
+        (&episodes[2]["id"], &episodes[2]["episodeNumber"]),
+        (&json!(103), &json!(3))
+    );
+
+    let path = "/api/v1/history/episode/GSHOW1/GSEASON1/GEPISODE1/sonarr";
+    let (status, _) = fixture.post(path, json!({"id": 103})).await;
+    assert_eq!(status, StatusCode::OK);
+    let show = || async { fixture.get("/api/v1/history/series/GSHOW1").await.1 };
+    let episode = &show().await["seasons"][0]["episodes"][0];
+    assert_eq!(
+        (&episode["sonarrEpisodeId"], &episode["sonarrMatchChosen"]),
+        (&json!("103"), &json!(true))
+    );
+
+    let path = "/api/v1/history/series/GSHOW1/sonarr";
+    let (status, _) = fixture.post(path, json!({"id": 1})).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    fixture.post(path, json!({"id": null})).await;
+    let changed = show().await;
+    assert_eq!(
+        (&changed["sonarrSeriesId"], &changed["sonarrMatchChosen"]),
+        (&Value::Null, &json!(true))
+    );
+    fixture.post(path, json!({"automatic": true})).await;
+    assert_eq!(show().await["sonarrSeriesId"], "42");
 }

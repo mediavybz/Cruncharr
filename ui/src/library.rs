@@ -32,6 +32,8 @@ struct Index {
     series: Vec<Series>,
     by_id: HashMap<String, Match>,
     by_title: HashMap<String, Match>,
+    /// Shows of which the user said that Sonarr does not have them.
+    left_out: HashSet<String>,
 }
 
 /// The place in the list. `None` if several series claim the name.
@@ -53,12 +55,13 @@ struct Answer {
     enabled: bool,
     series: Vec<Series>,
     pending_series_ids: HashSet<String>,
+    left_out_series_ids: HashSet<String>,
     matching_in_progress: bool,
     matching_unavailable: bool,
 }
 
 impl Index {
-    fn new(series: Vec<Series>) -> Self {
+    fn new(series: Vec<Series>, left_out: HashSet<String>) -> Self {
         let (mut by_id, mut by_title) = (HashMap::new(), HashMap::new());
         let mut editions = HashMap::new();
         let add = |names: &mut HashMap<String, Match>, name: String, place: usize| {
@@ -89,10 +92,14 @@ impl Index {
             series,
             by_id,
             by_title,
+            left_out,
         }
     }
 
     fn find(&self, id: &str, title: &str) -> Option<&Series> {
+        if self.left_out.contains(id) {
+            return None;
+        }
         let found = self
             .by_id
             .get(id)
@@ -225,7 +232,9 @@ pub async fn load(mut app: App) {
     let mut library = app.library.write();
     match answer {
         Ok(answer) => {
-            library.index = answer.enabled.then(|| Index::new(answer.series));
+            library.index = answer
+                .enabled
+                .then(|| Index::new(answer.series, answer.left_out_series_ids));
             library.pending = answer.pending_series_ids;
             library.is_matching = answer.matching_in_progress;
             library.has_failed = answer.matching_unavailable;
@@ -299,6 +308,18 @@ mod tests {
         }
     }
 
+    fn index(series: Vec<Series>) -> Index {
+        Index::new(series, HashSet::new())
+    }
+
+    #[test]
+    fn a_show_that_the_user_left_out_of_sonarr_has_no_badge() {
+        let left_out = HashSet::from(["G1".to_owned()]);
+        let index = Index::new(vec![series(1, "Bokurano", &[], &[])], left_out);
+        assert!(index.find("G1", "Bokurano").is_none());
+        assert!(index.find("G2", "Bokurano").is_some());
+    }
+
     fn found(index: &Index, id: &str, title: &str) -> Option<i64> {
         index.find(id, title).map(|series| series.sonarr_series_id)
     }
@@ -307,7 +328,7 @@ mod tests {
     fn a_title_with_several_editions_needs_a_known_id() {
         let old = series(1, "Trigun", &[], &["GOLD"]);
         let new = series(2, "Trigun (2023)", &[], &["GNEW"]);
-        let index = Index::new(vec![old, new]);
+        let index = index(vec![old, new]);
         assert_eq!(found(&index, "GNEW", "Trigun"), Some(2));
         assert_eq!(found(&index, "GOTHER", "Trigun"), None);
         assert_eq!(found(&index, "GOTHER", "Trigun (2023)"), Some(2));
@@ -315,7 +336,7 @@ mod tests {
 
     #[test]
     fn titles_and_aliases_match_without_an_id() {
-        let index = Index::new(vec![series(
+        let index = index(vec![series(
             1,
             "Attack on Titan",
             &["Shingeki no Kyojin"],
@@ -327,7 +348,7 @@ mod tests {
 
     #[test]
     fn punctuation_accents_and_the_multiplication_sign_do_not_matter() {
-        let index = Index::new(vec![
+        let index = index(vec![
             series(1, "Pokémon: Black & White", &[], &[]),
             series(2, "SPY×FAMILY", &[], &[]),
             series(3, "Fate!", &[], &[]),

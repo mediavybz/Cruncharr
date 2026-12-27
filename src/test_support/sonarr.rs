@@ -141,10 +141,14 @@ impl FakeSonarr {
                 return state.accept(added);
             }
             ("GET", "series/lookup") => state.found.clone().into(),
-            ("GET", "series/42") => state.library[0].clone(),
-            ("PUT", "series/42") => {
-                state.library[0] = body.clone();
-                body
+            (method, path) if path.starts_with("series/") => {
+                let id: i64 = path.trim_start_matches("series/").parse().unwrap();
+                let mut library = state.library.iter_mut();
+                let series = library.find(|series| series["id"] == id).unwrap();
+                if method == "PUT" {
+                    *series = body;
+                }
+                series.clone()
             }
             ("GET", "qualityprofile") => json!([{"id": 9, "name": "Anime"}]),
             ("GET", "rootfolder") => json!([{"id": 1, "path": "/library"}]),

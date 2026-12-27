@@ -69,7 +69,7 @@ impl Downloads {
         if let Some(path) = self.existing(&mut episode, &settings, report).await? {
             return Ok(old(episode, Some(path)));
         }
-        if is_for_sonarr(&episode, &settings) {
+        if self.is_for_sonarr(&episode, &settings) {
             report.doing(10.0, "Registering series with Sonarr...");
             let prepared = self.requests.prepare(&mut episode, true, None).await;
             let prepared = prepared
@@ -205,7 +205,7 @@ impl Downloads {
         if let Err(reason) = self.note_in_history(episode, languages) {
             tracing::warn!("{} is not marked in History: {reason}", episode.id);
         }
-        if is_for_sonarr(episode, settings) {
+        if self.is_for_sonarr(episode, settings) {
             let registered = self.register_existing(episode, &path).await;
             registered.map_err(|refused| {
                 let problem = "The download already exists, but Sonarr import registration failed";
@@ -231,6 +231,16 @@ impl Downloads {
             .register_import(series_id, &episode.id, path)
             .await?;
         Ok(())
+    }
+
+    /// Whether Sonarr has to know the show and import the file.
+    fn is_for_sonarr(&self, episode: &Episode, settings: &Config) -> bool {
+        // If History cannot be read, neither can the show be registered. That is reported there.
+        let is_kept_out = || self.history.is_kept_out_of_sonarr(episode).unwrap_or(false);
+        !episode.is_music_video
+            && settings.sonarr.enabled
+            && settings.sonarr.auto_add_series
+            && !is_kept_out()
     }
 
     async fn find_in_sonarr(
@@ -275,7 +285,7 @@ impl Downloads {
             }
         }
         let series_id = episode.series_id.clone().unwrap_or_default();
-        if is_for_sonarr(episode, settings) && !settings.download.skip_muxing {
+        if self.is_for_sonarr(episode, settings) && !settings.download.skip_muxing {
             let registered = self
                 .requests
                 .register_import(&series_id, &episode.id, &made.path);
@@ -399,10 +409,6 @@ fn not_registered(refused: &Refused, problem: &str) -> Failed {
         may_work_later: !matches!(refused, Refused::Ambiguous(_)),
         reason: format!("{problem}: {refused}"),
     }
-}
-
-fn is_for_sonarr(episode: &Episode, settings: &Config) -> bool {
-    !episode.is_music_video && settings.sonarr.enabled && settings.sonarr.auto_add_series
 }
 
 /// Fills in what an earlier download knew about an episode that was queued by its id alone.

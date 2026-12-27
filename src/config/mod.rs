@@ -7,6 +7,7 @@ mod sections;
 mod text;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
@@ -32,6 +33,8 @@ pub struct ConfigStore {
     path: PathBuf,
     current: watch::Sender<Arc<Config>>,
     saving: Mutex<()>,
+    /// False once the settings hold something that must not get into the file.
+    saves: AtomicBool,
     load_error: Option<String>,
 }
 
@@ -56,6 +59,7 @@ impl ConfigStore {
             path,
             current: watch::Sender::new(Arc::new(config)),
             saving: Mutex::new(()),
+            saves: true.into(),
             load_error,
         }
     }
@@ -97,8 +101,10 @@ impl ConfigStore {
         Ok(saved)
     }
 
-    /// Changes the settings until the program ends, without saving them.
+    /// Changes the settings until the program ends. Later changes are not saved either, because
+    /// this one would get into the file with them.
     pub fn change_for_now(&self, change: impl FnOnce(&mut Config)) {
+        self.saves.store(false, Ordering::Relaxed);
         self.current
             .send_modify(|config| change(Arc::make_mut(config)));
     }
@@ -111,6 +117,7 @@ impl ConfigStore {
     ) -> Result<Arc<Config>, UpdateError> {
         self.update(|config| {
             api_view::apply(config, request, self.dir())?;
+            paths::keep_state_beside_config(config, &self.path);
             let preset = config
                 .download
                 .encoding_preset
@@ -143,6 +150,9 @@ impl ConfigStore {
     fn save(&self, config: &Config) -> Result<(), String> {
         if let Some(error) = &self.load_error {
             return Err(error.clone());
+        }
+        if !self.saves.load(Ordering::Relaxed) {
+            return Ok(());
         }
         files::write_private(&self.path, config.to_yaml()?.as_bytes()).map_err(|e| {
             format!(

@@ -174,7 +174,7 @@ impl Http {
 /// Sends a request and reads the whole answer. Anything but a success status is a failure.
 pub async fn send(request: RequestBuilder) -> Result<Reply, Failure> {
     let unanswered = |error: reqwest::Error| Failure::new(with_causes(&error.without_url()));
-    let response = request.timeout(TIMEOUT).send().await.map_err(unanswered)?;
+    let response = request.send().await.map_err(unanswered)?;
     let status = response.status();
     let headers = response.headers().clone();
     let text = response.text().await.map_err(unanswered)?;
@@ -232,6 +232,7 @@ fn is_challenge(page: &str) -> bool {
 fn builder(proxy: &Proxy) -> ClientBuilder {
     let builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
+        .timeout(TIMEOUT)
         // Crunchyroll ties playback to the address of the sign-in. A mix of IPv4 and IPv6
         // connections would look like two viewers.
         .local_address(IpAddr::V4(Ipv4Addr::UNSPECIFIED))

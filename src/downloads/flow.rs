@@ -18,7 +18,7 @@ use crate::crunchyroll::{Catalog, Session};
 use crate::encoding::{Preset, Presets};
 use crate::history::{self, History, Languages, Place};
 use crate::http::Http;
-use crate::requests::Requests;
+use crate::requests::{Refused, Requests};
 use crate::sonarr::{NamingRules, Sonarr};
 
 /// The episodes of a season often finish shortly after one another.
@@ -74,9 +74,8 @@ impl Downloads {
         if is_for_sonarr(&episode, &settings) {
             report.doing(10.0, "Registering series with Sonarr...");
             let prepared = self.requests.prepare(&mut episode, true, None).await;
-            let prepared = prepared.map_err(|refused| {
-                Failed::for_good(format!("Sonarr registration failed: {refused}"))
-            })?;
+            let prepared = prepared
+                .map_err(|refused| not_registered(&refused, "Sonarr registration failed"))?;
             if prepared.is_in_sonarr {
                 report.doing(100.0, "Already in Sonarr");
                 return Ok(old(episode, None));
@@ -126,23 +125,22 @@ impl Downloads {
     }
 
     async fn check_account(&self) -> Result<(), Failed> {
-        let is_signed_in = self.session.account().await.is_some();
+        // Loads what is not known yet.
+        self.session.account().await;
         let status = self.session.status();
-        match status.error {
-            Some(reason) => Err(Failed::for_now(format!(
+        let not_now = |reason: &str| {
+            Failed::for_now(format!(
                 "Crunchyroll sign-in is temporarily unavailable: {reason}"
-            ))),
-            None if is_signed_in && status.has_premium => Ok(()),
-            None if is_signed_in => Err(Failed::for_good(
-                "A Crunchyroll Premium account is required to download.",
-            )),
-            // Signed in, but the profile could not be loaded yet.
-            None if !self.session.viewer().is_empty() => Err(Failed::for_now(
-                "Crunchyroll sign-in is temporarily unavailable: it did not send your profile.",
-            )),
-            None => Err(Failed::for_good(
-                "Authentication failed. Please log in to your Crunchyroll account.",
-            )),
+            ))
+        };
+        match (status.error, status.premium) {
+            (Some(reason), _) => Err(not_now(&reason)),
+            (None, Some(true)) => Ok(()),
+            (None, None) => Err(not_now("it did not send your profile and subscription.")),
+            (None, Some(false)) => Err(Failed::for_good(match status.profile {
+                Some(_) => "A Crunchyroll Premium account is required to download.",
+                None => "Authentication failed. Please log in to your Crunchyroll account.",
+            })),
         }
     }
 
@@ -204,30 +202,31 @@ impl Downloads {
             tracing::warn!("{} is not marked in History: {reason}", episode.id);
         }
         if is_for_sonarr(episode, settings) {
-            self.register_existing(episode, &path)
-                .await
-                .map_err(|reason| {
-                    Failed::for_good(format!(
-                    "The download already exists, but Sonarr import registration failed: {reason}"
-                ))
-                })?;
+            let registered = self.register_existing(episode, &path).await;
+            registered.map_err(|refused| {
+                let problem = "The download already exists, but Sonarr import registration failed";
+                not_registered(&refused, problem)
+            })?;
         }
         report.doing(100.0, "Already downloaded");
         Ok(Some(path))
     }
 
-    async fn register_existing(&self, episode: &mut Episode, path: &Path) -> Result<(), String> {
-        let prepared = self.requests.prepare(episode, true, None).await;
-        if prepared
-            .map_err(|refused| refused.to_string())?
+    async fn register_existing(&self, episode: &mut Episode, path: &Path) -> Result<(), Refused> {
+        if self
+            .requests
+            .prepare(episode, true, None)
+            .await?
             .is_in_sonarr
         {
             return Ok(());
         }
         let series_id = episode.series_id.as_deref().unwrap_or_default();
-        self.requests
+        let requests = &self.requests;
+        requests
             .register_import(series_id, &episode.id, path)
-            .await
+            .await?;
+        Ok(())
     }
 
     async fn find_in_sonarr(
@@ -276,7 +275,8 @@ impl Downloads {
             let registered = self
                 .requests
                 .register_import(&series_id, &episode.id, &made.path);
-            registered.await.map_err(Failed::for_good)?;
+            // The next try finds the file and only registers it.
+            registered.await.map_err(Failed::for_now)?;
         }
         if settings.crunchyroll.mark_as_watched {
             if let Err(failure) = self.catalog.mark_watched(&episode.id).await {
@@ -360,6 +360,14 @@ fn old(episode: Episode, path: Option<PathBuf>) -> Finished {
         episode,
         path,
         is_old: true,
+    }
+}
+
+/// Sonarr may be back soon, but only the user can say which of several series is meant.
+fn not_registered(refused: &Refused, problem: &str) -> Failed {
+    Failed {
+        may_work_later: !matches!(refused, Refused::Ambiguous(_)),
+        reason: format!("{problem}: {refused}"),
     }
 }
 

@@ -132,7 +132,7 @@ pub async fn run(command: Command) -> Result<(), String> {
             download,
             output,
         } => {
-            let (_, parts) = open()?;
+            let (config, parts) = open()?;
             let series = with_episodes(&parts.catalog, &id).await.map_err(text)?;
             match output.format {
                 Format::Json => println!("{}", json!(series)),
@@ -140,7 +140,7 @@ pub async fn run(command: Command) -> Result<(), String> {
             }
             if download {
                 let episodes = every_episode(&parts.catalog, &series.id).await?;
-                return download_all(&parts, episodes, Some(output.format)).await;
+                return download_all(&config, &parts, episodes, Some(output.format)).await;
             }
             Ok(())
         }
@@ -159,7 +159,7 @@ pub async fn run(command: Command) -> Result<(), String> {
                 false => vec![parts.catalog.episode(&link, None).await.map_err(text)?],
             };
             let format = (!quiet).then_some(format.format);
-            download_all(&parts, episodes, format).await
+            download_all(&config, &parts, episodes, format).await
         }
     }
 }
@@ -246,10 +246,13 @@ async fn every_episode(catalog: &Catalog, id: &str) -> Result<Vec<Episode>, Stri
 }
 
 async fn download_all(
+    config: &ConfigStore,
     parts: &Parts,
     episodes: Vec<Episode>,
     format: Option<Format>,
 ) -> Result<(), String> {
+    // Only the server follows an import in Sonarr to its end.
+    config.change_for_now(|config| config.sonarr.auto_add_series = false);
     parts.session.start().await;
     let count = episodes.len();
     let mut failed = 0;
@@ -259,7 +262,10 @@ async fn download_all(
         let result = tokio::select! {
             result = work => result,
             // The work is dropped, and that removes what is not finished.
-            _ = tokio::signal::ctrl_c() => return Err("Stopped".into()),
+            _ = tokio::signal::ctrl_c() => {
+                parts.session.settle().await;
+                return Err("Stopped".into());
+            }
         };
         failed += usize::from(result.is_err());
         match format {

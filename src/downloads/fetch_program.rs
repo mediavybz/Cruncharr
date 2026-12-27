@@ -50,7 +50,11 @@ impl FetchProgram {
     async fn run(&self, order: Order, report: Report) -> Result<Tracks, Failed> {
         let broken = |error| Failed::for_now(format!("Videos cannot be loaded: {error}"));
         let mut command = tools::command(&tools::text(&self.program), &[], Priority::Low);
+        #[cfg(unix)]
+        command.process_group(0);
         let mut process = command.stdin(Stdio::piped()).spawn().map_err(broken)?;
+        #[cfg(unix)]
+        let _group = tools::Group::of(&process);
         let channels = (
             process.stdin.take(),
             process.stdout.take(),
@@ -157,7 +161,7 @@ mod tests {
         FetchProgram {
             program: PathBuf::new(),
             config: service.config.clone(),
-            session: Arc::new(service.session()),
+            session: service.session(),
         }
     }
 
@@ -280,7 +284,7 @@ mod tests {
     async fn the_real_program_understands_an_order() {
         let service = service();
         service.sign_in();
-        let session = Arc::new(service.session());
+        let session = service.session();
         assert!(session.account().await.is_some());
         let change = |config: &mut Config| {
             config.proxy.enabled = true;

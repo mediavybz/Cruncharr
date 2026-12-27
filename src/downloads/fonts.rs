@@ -74,8 +74,10 @@ fn plain(name: &str) -> String {
             letter
         });
     }
-    let words: Vec<_> = spaced.split_whitespace().collect();
-    words.join(" ").to_lowercase()
+    let spaced = spaced.to_lowercase();
+    // `ArialMT` is the name of Arial inside its file.
+    let name = spaced.strip_suffix("mt").unwrap_or(&spaced);
+    name.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The files of the fonts. What is not on this computer is left out.
@@ -184,6 +186,12 @@ mod tests {
             names(true),
             ["trebuchet ms", "times new roman bold", "rubik"]
         );
+    }
+
+    #[test]
+    fn a_name_from_inside_the_font_file_is_understood() {
+        assert_eq!(plain("ArialMT"), "arial");
+        assert_eq!(plain("Gill Sans MT"), "gill sans");
     }
 
     #[test]

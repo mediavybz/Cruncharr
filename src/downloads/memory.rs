@@ -2,10 +2,11 @@
 //!
 //! Everything written there is memory. Episodes that waited behind a slow encode once took so much
 //! of it that the server stopped a virtual machine. A download therefore starts only if the memory
-//! of the app, its encoders and its temp files leaves room for one more episode, and for an
-//! encoder that has yet to start. A temp folder on a disk is not limited.
+//! of the app, its encoders and its temp files leaves room for one more episode, for the rest of
+//! those that are running, and for an encoder that has yet to start. A temp folder on a disk is
+//! not limited.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::Serialize;
@@ -91,27 +92,34 @@ impl MemoryBudget {
         }
     }
 
-    /// Whether so many more episodes and encoders fit. If not, says what is missing.
+    /// Whether one more episode and so many encoders fit. If not, says what is missing.
+    ///
+    /// `running` are the episodes that may still grow, with their folder if they have one yet.
     pub fn has_room(
         &self,
         settings: &Download,
-        episodes: usize,
+        running: &[Option<PathBuf>],
         encoders: usize,
     ) -> Result<(), String> {
         if !self.applies(settings) {
             return Ok(());
         }
-        let used = (self.in_use)(Path::new(&settings.temp_dir));
+        let episode = self.episode.load(Ordering::Relaxed);
+        let growth = running.iter().map(|folder| {
+            let written = folder.as_deref().map_or(0, size_of_folder);
+            episode.saturating_sub(written)
+        });
+        let used = (self.in_use)(Path::new(&settings.temp_dir)) + growth.sum::<u64>();
         let limit = self.limit(settings);
-        let needed = episodes as u64 * self.episode.load(Ordering::Relaxed)
-            + encoders as u64 * self.encoder.load(Ordering::Relaxed);
+        let needed = episode + encoders as u64 * self.encoder.load(Ordering::Relaxed);
         if used + needed <= limit {
             return Ok(());
         }
         let gb = |bytes: u64| bytes as f64 / GIB as f64;
         // The memory in use alone would look as if the queue were stuck.
         Err(format!(
-            "Waiting for RAM: next episode needs {:.1} GB; {:.1} of {:.1} GB in use",
+            "Waiting for RAM: next episode needs {:.1} GB; {:.1} of {:.1} GB in use or \
+             kept for running downloads",
             gb(needed),
             gb(used),
             gb(limit)
@@ -273,21 +281,42 @@ mod tests {
     fn a_download_waits_until_the_episode_and_a_new_encoder_fit() {
         let settings = settings(true, 10.0);
         // 3 GB for the episode and 4 GB for the encoder.
-        assert_eq!(budget(3 * GIB, true).has_room(&settings, 1, 1), Ok(()));
+        assert_eq!(budget(3 * GIB, true).has_room(&settings, &[], 1), Ok(()));
         assert_eq!(
-            budget(4 * GIB, true).has_room(&settings, 1, 1).unwrap_err(),
-            "Waiting for RAM: next episode needs 7.0 GB; 4.0 of 10.0 GB in use"
+            budget(4 * GIB, true)
+                .has_room(&settings, &[], 1)
+                .unwrap_err(),
+            "Waiting for RAM: next episode needs 7.0 GB; 4.0 of 10.0 GB in use or kept for \
+             running downloads"
         );
         // A running encoder is part of the memory in use.
-        assert_eq!(budget(4 * GIB, true).has_room(&settings, 1, 0), Ok(()));
+        assert_eq!(budget(4 * GIB, true).has_room(&settings, &[], 0), Ok(()));
+    }
+
+    #[test]
+    fn what_running_downloads_have_yet_to_write_is_kept_for_them() {
+        let settings = settings(true, 10.0);
+        let folder = tempfile::tempdir().unwrap();
+        let file = std::fs::File::create(folder.path().join("video.mp4")).unwrap();
+        file.set_len(2 * GIB).unwrap();
+        let has_room = |running: &[Option<&Path>]| {
+            let running: Vec<_> = running.iter().map(|it| it.map(Path::to_owned)).collect();
+            budget(2 * GIB, true)
+                .has_room(&settings, &running, 0)
+                .is_ok()
+        };
+        // 2 GB are written, 1 GB is to come, and the next one needs 3 GB.
+        assert!(has_room(&[Some(folder.path())]));
+        assert!(has_room(&[Some(folder.path()), None]));
+        assert!(!has_room(&[Some(folder.path()), None, None]));
     }
 
     #[test]
     fn a_temp_folder_on_a_disk_is_not_limited() {
         let on_disk = budget(60 * GIB, false);
-        assert_eq!(on_disk.has_room(&settings(true, 1.0), 1, 1), Ok(()));
+        assert_eq!(on_disk.has_room(&settings(true, 1.0), &[], 1), Ok(()));
         let unused = budget(60 * GIB, true);
-        assert_eq!(unused.has_room(&settings(false, 1.0), 1, 1), Ok(()));
+        assert_eq!(unused.has_room(&settings(false, 1.0), &[], 1), Ok(()));
     }
 
     #[test]

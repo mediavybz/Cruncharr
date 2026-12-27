@@ -142,13 +142,14 @@ impl StandIn {
         std::fs::write(self.dir.path().join("token_tv.json"), token.to_string()).unwrap();
     }
 
-    pub fn session(&self) -> Session {
+    pub fn session(&self) -> Arc<Session> {
         let notifier = Notifier::new(self.config.clone(), WebhookSender::new().unwrap());
-        Session::open(self.config.clone(), self.http(), Arc::new(notifier))
+        let notifier = Arc::new(notifier);
+        Arc::new(Session::open(self.config.clone(), self.http(), notifier))
     }
 
     pub fn catalog(&self) -> Arc<Catalog> {
-        Arc::new(Catalog::new(self.http(), Arc::new(self.session())))
+        Arc::new(Catalog::new(self.http(), self.session()))
     }
 
     /// A Sonarr that answers here too. Its requests arrive without a host.

@@ -67,7 +67,9 @@ impl WebhookSender {
                 }
             }
         }
-        let response = request.send().await.map_err(|e| with_causes(&e))?;
+        // The address often holds a secret, and the reason ends up in the log.
+        let response = request.send().await;
+        let response = response.map_err(|error| with_causes(&error.without_url()))?;
         Ok(response.status())
     }
 }

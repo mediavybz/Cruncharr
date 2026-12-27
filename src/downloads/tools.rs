@@ -50,6 +50,30 @@ fn with_priority(program: &str, priority: Priority) -> Command {
     command
 }
 
+/// Stops a program together with everything it started. Without this, FFmpeg would go on after
+/// the program that waits for it is gone.
+#[cfg(unix)]
+pub struct Group(Option<i32>);
+
+#[cfg(unix)]
+impl Group {
+    /// For a program that was started with [`Command::process_group`]. Has to be dropped before
+    /// the program is waited for, because its number may be given to another one afterwards.
+    pub fn of(process: &tokio::process::Child) -> Self {
+        Self(process.id().and_then(|id| i32::try_from(id).ok()))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(group) = self.0 {
+            // SAFETY: this only sends a signal.
+            unsafe { libc::killpg(group, libc::SIGKILL) };
+        }
+    }
+}
+
 /// A path as an argument.
 pub fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
@@ -86,8 +110,17 @@ pub fn complaint(program: &str, output: &Output) -> String {
 /// What is known about a video file. Zero stands for unknown.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Probe {
+    pub width: u32,
     pub height: u32,
     pub seconds: f64,
+}
+
+impl Probe {
+    /// The number in names such as `1080p`. Black bars are often cut off, so a film with
+    /// 1920x816 is `1080p` too.
+    pub fn quality(&self) -> u32 {
+        self.height.max(self.width * 9 / 16)
+    }
 }
 
 pub async fn probe(path: &Path) -> Result<Probe, String> {
@@ -100,6 +133,7 @@ pub async fn probe(path: &Path) -> Result<Probe, String> {
     #[derive(Default, Deserialize)]
     #[serde(default)]
     struct Stream {
+        width: u32,
         height: u32,
     }
     #[derive(Default, Deserialize)]
@@ -114,7 +148,7 @@ pub async fn probe(path: &Path) -> Result<Probe, String> {
         "-select_streams",
         "v:0",
         "-show_entries",
-        "stream=height:format=duration",
+        "stream=width,height:format=duration",
         "-of",
         "json",
         &text(path),
@@ -122,8 +156,10 @@ pub async fn probe(path: &Path) -> Result<Probe, String> {
     let output = run("ffprobe", &args.map(String::from)).await?;
     let answer: Answer = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("ffprobe gave an answer that cannot be read: {error}"))?;
+    let size = |of: fn(&Stream) -> u32| answer.streams.first().map_or(0, of);
     Ok(Probe {
-        height: answer.streams.first().map_or(0, |stream| stream.height),
+        width: size(|stream| stream.width),
+        height: size(|stream| stream.height),
         seconds: answer.format.duration.parse().unwrap_or_default(),
     })
 }

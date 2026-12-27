@@ -5,6 +5,7 @@ mod item;
 
 use std::collections::{HashMap, HashSet};
 use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -50,6 +51,8 @@ struct Attempt {
     stop: Option<oneshot::Sender<()>>,
     /// Downloaded, so it no longer needs a place among the downloads.
     is_processing: bool,
+    /// Its unfinished files, once there are any.
+    folder: Option<PathBuf>,
 }
 
 /// The queue as the page shows it.
@@ -362,10 +365,10 @@ impl Queue {
         }
 
         let mut look_again = None;
-        for (started, id) in waiting.iter().enumerate() {
+        for id in &waiting {
             // If nothing runs, waiting cannot free any memory.
             if !contents.attempts.is_empty() {
-                if let Err(reason) = self.room_for(&config, started + 1) {
+                if let Err(reason) = self.room_for_another(&config, &contents) {
                     look_again = Some(Utc::now() + LOOK_FOR_MEMORY_AGAIN);
                     if let Some(item) = contents.item(id).filter(|i| i.progress.doing != reason) {
                         tracing::info!("{reason}; {} starts later", item.episode.title);
@@ -387,15 +390,18 @@ impl Queue {
         [look_again, next_retry].into_iter().flatten().min()
     }
 
-    fn room_for(&self, config: &Config, episodes: usize) -> Result<(), String> {
+    fn room_for_another(&self, config: &Config, contents: &Contents) -> Result<(), String> {
         let encoding = &self.workload.encoding;
         // Episodes that are ready take the free encoders without asking again.
         let encoders = match encodes(config) {
             true => encoding.limit().saturating_sub(encoding.running()),
             false => 0,
         };
+        let running = contents.attempts.values();
+        let running = running.filter(|attempt| attempt.stop.is_some());
+        let running: Vec<_> = running.map(|attempt| attempt.folder.clone()).collect();
         let memory = &self.workload.memory;
-        memory.has_room(&config.download, episodes, encoders)
+        memory.has_room(&config.download, &running, encoders)
     }
 
     fn begin(self: &Arc<Self>, contents: &mut Contents, id: &str, delay: Duration) {
@@ -403,6 +409,7 @@ impl Queue {
         let attempt = Attempt {
             stop: Some(stop),
             is_processing: false,
+            folder: None,
         };
         contents.attempts.insert(id.to_owned(), attempt);
         let (queue, id) = (self.clone(), id.to_owned());
@@ -455,9 +462,13 @@ impl Queue {
         let Some(attempt) = contents.attempts.get_mut(id).filter(|a| a.stop.is_some()) else {
             return;
         };
-        if matches!(news, News::Downloaded) {
-            attempt.is_processing = true;
-            self.look_again.notify_one();
+        match &news {
+            News::Step(_) => {}
+            News::WorksIn(folder) => attempt.folder = Some(folder.clone()),
+            News::Downloaded => {
+                attempt.is_processing = true;
+                self.look_again.notify_one();
+            }
         }
         let state = match attempt.is_processing {
             true => State::Processing,

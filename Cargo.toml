@@ -35,6 +35,9 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 yaml-rust2 = "0.10"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = "3.15"
 

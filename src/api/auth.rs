@@ -95,7 +95,7 @@ async fn status(State(state): State<AppState>, Query(query): Query<StatusQuery>)
     let mut shown = json!({
         "isAuthenticated": is_signed_in,
         "username": profile.username,
-        "hasPremium": status.has_premium,
+        "hasPremium": status.premium == Some(true),
         "preferredAudioLanguage": profile.preferred_content_audio_language,
         "preferredSubtitleLanguage": profile.preferred_content_subtitle_language,
         "multiProfile": self::shown(status.profiles),
@@ -174,7 +174,7 @@ async fn sign_in(
         "success": true,
         "message": format!("Logged in as {username}"),
         "username": username,
-        "hasPremium": status.has_premium,
+        "hasPremium": status.premium == Some(true),
     })))
 }
 

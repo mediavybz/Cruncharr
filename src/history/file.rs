@@ -5,6 +5,7 @@ use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::SystemTime;
 
 use chrono::{Local, NaiveDate, Utc};
 use flate2::read::GzDecoder;
@@ -29,6 +30,15 @@ struct Loaded<T> {
     /// Stands for the content that was read or saved last. A list of several megabytes is not
     /// written again if nothing changed.
     saved: u64,
+    version: Option<Version>,
+}
+
+/// Tells whether the file changed. The command line writes to it while the server runs.
+type Version = (SystemTime, u64);
+
+fn version(path: &Path) -> Option<Version> {
+    let info = fs::metadata(path).ok()?;
+    Some((info.modified().ok()?, info.len()))
 }
 
 fn fingerprint(content: &[u8]) -> u64 {
@@ -78,11 +88,18 @@ impl<T: Clone + Serialize + DeserializeOwned> ListFile<T> {
 
     fn loaded(&self) -> Result<MutexGuard<'_, Option<Loaded<T>>>, String> {
         let mut list = self.list.lock().unwrap();
-        if list.is_none() {
+        let version = version(&self.path);
+        // A file that is gone, maybe with its whole disk, does not empty the list.
+        let is_current = |list: &Loaded<T>| version.is_none() || version == list.version;
+        if !list.as_ref().is_some_and(is_current) {
             let items = load(&self.path)?;
             let content = serde_json::to_vec(&items).map_err(|error| error.to_string())?;
             let saved = fingerprint(&content);
-            *list = Some(Loaded { items, saved });
+            *list = Some(Loaded {
+                items,
+                saved,
+                version,
+            });
         }
         Ok(list)
     }
@@ -107,6 +124,7 @@ impl<T: Clone + Serialize + DeserializeOwned> ListFile<T> {
         };
         write().map_err(|error| format!("Could not save {}: {error}", self.path.display()))?;
         list.saved = fingerprint;
+        list.version = version(&self.path);
         for (_, outdated) in backups(&self.path).into_iter().skip(BACKUPS) {
             let _ = fs::remove_file(outdated);
         }
@@ -228,6 +246,19 @@ mod tests {
         fs::remove_file(&backup).unwrap();
         list.change(|items| items.sort()).unwrap();
         assert!(!backup.exists(), "nothing changed, so nothing is written");
+    }
+
+    #[test]
+    fn what_another_process_saved_is_not_overwritten() {
+        let folder = tempfile::tempdir().unwrap();
+        let (server, command_line) = (numbers(folder.path()), numbers(folder.path()));
+        server.change(|items| items.push(1)).unwrap();
+        command_line.change(|items| items.push(2)).unwrap();
+        server.change(|items| items.push(3)).unwrap();
+        assert_eq!(command_line.read(<[i32]>::to_vec), Ok(vec![1, 2, 3]));
+
+        fs::remove_file(&server.path).unwrap();
+        assert_eq!(server.read(<[i32]>::to_vec), Ok(vec![1, 2, 3]));
     }
 
     #[test]

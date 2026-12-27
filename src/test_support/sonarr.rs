@@ -25,6 +25,7 @@ pub struct State {
     /// The next series or command is accepted, but the answer is an error.
     pub loses_answer: bool,
     pub rejects_import: bool,
+    pub rejects_monitoring: bool,
     /// Every request that changes something, with its path and content.
     pub writes: Vec<(String, Value)>,
 }
@@ -108,6 +109,7 @@ impl Default for FakeSonarr {
             is_down: false,
             loses_answer: false,
             rejects_import: false,
+            rejects_monitoring: false,
             writes: Vec::new(),
         })))
     }
@@ -150,6 +152,9 @@ impl FakeSonarr {
             ("GET", "episodefile") => {
                 let files = state.file_paths.iter();
                 files.map(|path| json!({"path": path})).collect()
+            }
+            ("PUT", "episode/monitor") if state.rejects_monitoring => {
+                return Answer::new(503, "");
             }
             ("PUT", "episode/monitor") => {
                 let ids = body["episodeIds"].as_array().into_iter().flatten();

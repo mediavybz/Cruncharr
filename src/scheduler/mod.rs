@@ -77,8 +77,8 @@ enum Way {
 /// What to change. Missing values stay as they are.
 #[derive(Debug, Default)]
 pub struct Settings {
-    pub enabled: bool,
-    pub interval_minutes: i32,
+    pub enabled: Option<bool>,
+    pub interval_minutes: Option<i32>,
     pub adds_new_shows: Option<bool>,
     pub languages: Option<Vec<String>>,
     pub subtitles: Option<Vec<String>>,
@@ -149,9 +149,9 @@ impl Scheduler {
             is_running: self.running.try_lock().is_err(),
             next_run: is_active.then(|| state.next_run()),
             history_enabled: config.history.enabled,
-            can_download: way.is_some(),
+            can_download: way.is_ok(),
             destination: match way {
-                Some(Way::Download) => "cruncharr",
+                Ok(Way::Download) => "cruncharr",
                 _ => "sonarr",
             },
             auto_download: config.queue.auto_download,
@@ -168,36 +168,49 @@ impl Scheduler {
         }
     }
 
-    fn way(&self) -> Option<Way> {
+    /// Like [`Self::way`], after asking Crunchyroll again if it did not answer before.
+    async fn way_now(&self) -> Result<Way, &'static str> {
+        self.services.session.account().await;
+        self.way()
+    }
+
+    /// How episodes are fetched, or why that cannot be decided. Sonarr is not used only because
+    /// Crunchyroll does not answer for a while: it would search for everything a second time.
+    fn way(&self) -> Result<Way, &'static str> {
         let sonarr = &self.services.config.get().sonarr;
-        if self.services.session.status().has_premium {
-            Some(Way::Download)
-        } else if sonarr.enabled && sonarr.search_without_premium {
-            Some(Way::Sonarr)
-        } else {
-            None
+        match self.services.session.status().premium {
+            Some(true) => Ok(Way::Download),
+            None => Err("Crunchyroll did not confirm your subscription. It is tried again later."),
+            Some(false) if sonarr.enabled && sonarr.search_without_premium => Ok(Way::Sonarr),
+            Some(false) => Err("sign in with Premium or enable Sonarr requests."),
         }
     }
 
     pub fn configure(&self, settings: Settings) -> Result<(), Problem> {
-        if !INTERVALS.contains(&settings.interval_minutes) {
+        let interval = settings.interval_minutes;
+        if interval.is_some_and(|minutes| !INTERVALS.contains(&minutes)) {
             let reason = "Check interval must be 1–1440 minutes.";
             return Err(Problem::Invalid(reason.into()));
         }
         self.change(|state| {
-            state.enabled = settings.enabled;
-            state.interval_minutes = settings.interval_minutes;
-            if let Some(languages) = settings.languages {
-                state.auto_add_languages = tidy(languages);
+            let languages = settings.languages.map(tidy);
+            let has_none = languages
+                .as_ref()
+                .unwrap_or(&state.auto_add_languages)
+                .is_empty();
+            if settings.adds_new_shows == Some(true) && has_none {
+                let reason = "Choose at least one audio language for new shows.";
+                return Err(Problem::Invalid(reason.into()));
+            }
+            state.enabled = settings.enabled.unwrap_or(state.enabled);
+            state.interval_minutes = interval.unwrap_or(state.interval_minutes);
+            if let Some(languages) = languages {
+                state.auto_add_languages = languages;
             }
             if let Some(subtitles) = settings.subtitles {
                 state.auto_add_subtitles = tidy(subtitles);
             }
             let adds_new_shows = settings.adds_new_shows.unwrap_or(state.auto_add_new_series);
-            if settings.adds_new_shows == Some(true) && state.auto_add_languages.is_empty() {
-                let reason = "Choose at least one audio language for new shows.";
-                return Err(Problem::Invalid(reason.into()));
-            }
             if adds_new_shows != state.auto_add_new_series {
                 state.auto_add_new_series = adds_new_shows;
                 state.auto_add_since = adds_new_shows.then(Utc::now);

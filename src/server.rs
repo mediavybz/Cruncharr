@@ -11,6 +11,7 @@ use tokio::time::MissedTickBehavior;
 use crate::api::{self, AppState, Guards};
 use crate::calendar::Calendar;
 use crate::config::{self, ConfigStore};
+use crate::downloads::remove_leftovers;
 use crate::images::ImageCache;
 use crate::language_prefs::LanguagePrefs;
 use crate::logs::LogStore;
@@ -45,18 +46,25 @@ pub async fn run(logs: LogStore) -> Result<(), Box<dyn Error>> {
     let AppState {
         updates, notifier, ..
     } = state.clone();
-    tokio::spawn(async move { updates.keep_checking(config, notifier).await });
+    let settings = config.clone();
+    tokio::spawn(async move { updates.keep_checking(settings, notifier).await });
     let AppState {
-        session, scheduler, ..
+        session,
+        scheduler,
+        queue,
+        ..
     } = state.clone();
     tokio::spawn(async move {
-        // The first check needs to know who is signed in.
-        session.start().await;
+        // Downloads and the first check need to know who is signed in.
+        let settings = config.get();
+        let cleaned = tokio::task::spawn_blocking(move || remove_leftovers(&settings.download));
+        let _ = tokio::join!(session.start(), cleaned);
+        tokio::spawn(queue.run());
         scheduler.keep_up().await;
     });
-    tokio::spawn(state.queue.clone().run());
     tokio::spawn(keep_sonarr_informed(state.clone()));
 
+    let session = state.session.clone();
     let app = api::router(state, guards);
     let listener = tokio::net::TcpListener::bind(listen_address()?).await?;
     tracing::info!(
@@ -81,6 +89,7 @@ pub async fn run(logs: LogStore) -> Result<(), Box<dyn Error>> {
             tokio::time::sleep(LAST_ANSWERS).await;
         } => {}
     }
+    session.settle().await;
     Ok(())
 }
 

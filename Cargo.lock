@@ -567,6 +567,7 @@ dependencies = [
  "flate2",
  "futures-util",
  "indexmap",
+ "libc",
  "rapidfuzz",
  "regex",
  "reqwest",

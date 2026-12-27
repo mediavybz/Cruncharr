@@ -17,6 +17,7 @@ use super::file::StateFile;
 use super::server;
 use crate::config::ConfigStore;
 use crate::history::History;
+use crate::http::Failure;
 use crate::sonarr::{Age, Sonarr};
 
 /// An episode without a match in Sonarr is looked for again after this time.
@@ -38,6 +39,8 @@ struct State {
     /// Read from the file when it is first needed.
     holds: Option<Vec<Hold>>,
     looked_for: HashMap<String, Instant>,
+    /// What Sonarr still monitors although it should not, because it did not answer.
+    monitored: HashSet<i32>,
 }
 
 pub struct Holds {
@@ -102,17 +105,49 @@ impl Holds {
             state.looked_for.insert(id.clone(), Instant::now());
         }
         if !new.is_empty() {
-            self.hold(holds, &new, &server).await?;
+            let monitored = self.hold(holds, &new, &server).await?;
+            state.monitored.extend(monitored);
         }
-        self.release(holds, &queued, &importing, &server).await
+        state.monitored.retain(|id| {
+            let mut own = holds.iter().filter(|hold| hold.server == server);
+            own.any(|hold| hold.sonarr_episode_id == *id && queued.contains(&hold.episode_id))
+        });
+        let held = self.unmonitor(&mut state.monitored).await;
+        let released = self.release(holds, &queued, &importing, &server).await;
+        held.and(released)
     }
 
+    /// Takes everything from the list that Sonarr leaves alone now.
+    async fn unmonitor(&self, episodes: &mut HashSet<i32>) -> Result<(), String> {
+        if episodes.is_empty() {
+            return Ok(());
+        }
+        let is_gone = |failure: &Failure| failure.status == Some(StatusCode::NOT_FOUND);
+        let all: Vec<_> = episodes.iter().copied().collect();
+        match self.sonarr.set_episodes_monitored(&all, false).await {
+            // Sonarr refuses all of them if one is no longer there.
+            Err(failure) if is_gone(&failure) => {
+                for id in &all {
+                    match self.sonarr.set_episodes_monitored(&[*id], false).await {
+                        Err(failure) if !is_gone(&failure) => return Err(failure.to_string()),
+                        _ => episodes.remove(id),
+                    };
+                }
+            }
+            Err(failure) => return Err(failure.to_string()),
+            Ok(()) => episodes.clear(),
+        }
+        tracing::info!("Sonarr leaves {} queued episodes alone for now", all.len());
+        Ok(())
+    }
+
+    /// Notes the episodes, and returns those that Sonarr still monitors.
     async fn hold(
         &self,
         holds: &mut Vec<Hold>,
         episodes: &HashSet<String>,
         server: &str,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<i32>, String> {
         let mut found = Vec::new();
         for show in self.history.shows()? {
             let Some(series_id) = show.sonarr_id else {
@@ -126,7 +161,7 @@ impl Holds {
         let mut seen = HashSet::new();
         found.retain(|(id, ..)| seen.insert(id.clone()));
         if found.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut monitored = HashSet::new();
         let series: HashSet<_> = found.iter().map(|(_, series, _)| *series).collect();
@@ -151,12 +186,7 @@ impl Holds {
         }
         // Saved first. If the app stopped in between, the episode would never be monitored again.
         self.file.write(holds)?;
-        self.sonarr.set_episodes_monitored(&changed, false).await?;
-        tracing::info!(
-            "Sonarr leaves {} queued episodes alone for now",
-            changed.len()
-        );
-        Ok(())
+        Ok(changed)
     }
 
     async fn release(

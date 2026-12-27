@@ -10,7 +10,6 @@ use crate::history::{has_language, Episode, Languages, Season, Series};
 use crate::sonarr::Age;
 
 const NEWEST_RELEASES: usize = 200;
-const NO_WAY: &str = "sign in with Premium or enable Sonarr requests.";
 
 #[derive(Debug, PartialEq)]
 enum Verdict {
@@ -123,8 +122,8 @@ impl Scheduler {
             tracing::warn!("{title} could not be loaded: {error}");
             format!("Could not refresh {title}; will retry.")
         })?;
-        let way = self.way();
-        let way = way.ok_or_else(|| format!("{title} was not checked: {NO_WAY}"))?;
+        let way = self.way_now().await;
+        let way = way.map_err(|reason| format!("{title} was not checked: {reason}"))?;
         let mut files = services.history.local_files()?;
         let in_sonarr = std::slice::from_mut(&mut show);
         let in_sonarr = services.history.current_files(in_sonarr, Age::Now).await;
@@ -211,8 +210,8 @@ impl Scheduler {
         let Some(since) = state.auto_add_since else {
             return Ok(());
         };
-        if self.way().is_none() {
-            return Err(format!("New shows were not checked: {NO_WAY}"));
+        if let Err(reason) = self.way_now().await {
+            return Err(format!("New shows were not checked: {reason}"));
         }
         let services = &self.services;
         let releases = services.catalog.releases("en-US", NEWEST_RELEASES, None);

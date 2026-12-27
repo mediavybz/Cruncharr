@@ -139,7 +139,15 @@ async fn add(
     State(state): State<AppState>,
     Body(wanted): Body<Wanted>,
 ) -> Result<Response, ApiError> {
-    let has_premium = state.session.status().has_premium;
+    // Loads what is not known yet, such as right after the start.
+    state.session.account().await;
+    let status = state.session.status();
+    let Some(has_premium) = status.premium else {
+        let reason = status.error.unwrap_or_else(|| {
+            "Crunchyroll did not confirm your subscription. Try again in a moment.".into()
+        });
+        return Err(ApiError::new(StatusCode::SERVICE_UNAVAILABLE, reason));
+    };
     let sonarr = state.config.get().sonarr.clone();
     let is_for_sonarr = sonarr.enabled && !wanted.is_music_video;
     if !has_premium && !(is_for_sonarr && sonarr.search_without_premium) {

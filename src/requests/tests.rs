@@ -549,6 +549,23 @@ async fn an_episode_that_is_gone_does_not_keep_the_others() {
 }
 
 #[tokio::test]
+async fn an_episode_is_held_even_if_sonarr_does_not_answer_at_first() {
+    let fixture = Fixture::with_matched_show().await;
+    let holds = fixture.holds(0, 0);
+    fixture.fake.state().rejects_monitoring = true;
+    let queued = || ids(&["E1", "E2"]);
+    assert!(holds.update(queued(), ids(&[])).await.is_err());
+    fixture.fake.state().rejects_monitoring = false;
+    fixture.fake.state().removed.insert(101);
+    holds.update(queued(), ids(&[])).await.unwrap();
+    assert_eq!(fixture.fake.state().unmonitored, BTreeSet::from([102]));
+
+    let writes = fixture.fake.state().writes.len();
+    holds.update(queued(), ids(&[])).await.unwrap();
+    assert_eq!(fixture.fake.state().writes.len(), writes);
+}
+
+#[tokio::test]
 async fn turning_the_setting_off_releases_everything() {
     let fixture = Fixture::with_matched_show().await;
     let holds = fixture.holds(0, 0);

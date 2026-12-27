@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use super::fetch::{Order, Tracks};
-use super::folder::{deliver, WorkFolder};
+use super::folder::{deliver, WorkFolder, PATIENCE};
 use super::memory::size_of_folder;
 use super::mux::{AudioFile, Mux, Parts, VideoFile};
 use super::naming::{InSonarr, Naming};
@@ -54,6 +54,7 @@ impl Making<'_> {
         let mut folder = folder.map_err(|error| {
             Failed::for_good(format!("The folder {place} cannot be used: {error}"))
         })?;
+        self.report.works_in(folder.path());
         let order = Order {
             episode: self.episode.clone(),
             version_id: self.version_id.to_owned(),
@@ -109,7 +110,7 @@ impl Making<'_> {
         Ok(path)
     }
 
-    /// The real height of the video. Until now only the wish was known, such as `best`.
+    /// The real quality of the video. Until now only the wish was known, such as `best`.
     async fn quality(&self, tracks: &Tracks) -> String {
         let wanted = &self.settings.download.quality_video;
         let Some(video) = tracks.videos.first() else {
@@ -117,10 +118,10 @@ impl Making<'_> {
         };
         self.report.doing(79.0, "Probing video resolution...");
         match tools::probe(&video.path).await {
-            Ok(probe) if probe.height > 0 => probe.height.to_string(),
+            Ok(probe) if probe.height > 0 => probe.quality().to_string(),
             Ok(_) => wanted.clone(),
             Err(reason) => {
-                tracing::warn!("The height of the video is not known: {reason}");
+                tracing::warn!("The quality of the video is not known: {reason}");
                 wanted.clone()
             }
         }
@@ -227,7 +228,8 @@ impl Making<'_> {
         for file in videos.chain(audio).chain(subtitles) {
             let name = file.file_name().unwrap_or_default().to_string_lossy();
             let target = with_ending(&target.with_extension(""), &format!(".{name}"));
-            deliver(file, &target, self.settings.download.replace_existing_files).await?;
+            let replaces = self.settings.download.replace_existing_files;
+            deliver(file, &target, replaces, PATIENCE).await?;
             first.get_or_insert(target);
         }
         first.ok_or_else(|| Failed::for_good("There is nothing to save."))
@@ -258,7 +260,7 @@ impl Making<'_> {
                 folder: folder.path(),
             };
             let muxed = mux.write(&made).await;
-            muxed.map_err(|reason| Failed::for_good(format!("Muxing failed{label}: {reason}")))?;
+            muxed.map_err(|reason| Failed::for_now(format!("Muxing failed{label}: {reason}")))?;
             // The tracks and the file made of them are what a download needs at most.
             let size = size_of_folder(folder.path());
             self.app.workload.memory.saw_episode(size);
@@ -270,16 +272,15 @@ impl Making<'_> {
                 let workload = &self.app.workload;
                 let encoded = encode::encode(&made, preset, &label, workload, self.report).await;
                 if let Err(reason) = encoded {
-                    folder.keep();
-                    let made = made.display();
-                    return Err(Failed::for_good(format!(
-                        "{reason}. The source file is preserved at {made}"
-                    )));
+                    return Err(kept(folder, &made, &reason));
                 }
             }
             self.report
                 .doing(99.0, format!("Moving{label} to output..."));
-            deliver(&made, &target, settings.replace_existing_files).await?;
+            let replaces = settings.replace_existing_files;
+            if let Err(failed) = deliver(&made, &target, replaces, PATIENCE).await {
+                return Err(kept(folder, &made, &failed.reason));
+            }
             first.get_or_insert(target);
         }
         first.ok_or_else(|| Failed::for_good("There is nothing to save."))
@@ -297,6 +298,13 @@ impl Making<'_> {
         }
         separate(parts, settings.keep_audio_descriptions_separate)
     }
+}
+
+/// The failure of a download whose file took so much work that it is kept.
+fn kept(folder: &mut WorkFolder, file: &Path, reason: &str) -> Failed {
+    let path = folder.keep().join(file.file_name().unwrap_or_default());
+    let path = path.display();
+    Failed::for_good(format!("{reason}. The file is preserved at {path}"))
 }
 
 /// Divides the audio by language. Everything else goes into each file.

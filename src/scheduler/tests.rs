@@ -60,7 +60,7 @@ fn without_premium() -> Fixture {
 
 fn open(service: &StandIn) -> Scheduler {
     let config = service.config.clone();
-    let session = Arc::new(service.session());
+    let session = service.session();
     let catalog = Arc::new(Catalog::new(service.http(), session.clone()));
     let sonarr = Arc::new(crate::sonarr::Sonarr::new(config.clone()).unwrap());
     let history = service.history_with(sonarr.clone(), catalog.clone());
@@ -261,6 +261,28 @@ async fn without_premium_sonarr_is_asked_once() {
 }
 
 #[tokio::test]
+async fn sonarr_is_not_asked_while_the_subscription_is_unknown() {
+    let fixture = without_premium();
+    fixture.crunchyroll.shows().has_premium = true;
+    fixture.crunchyroll.shows().broken = vec!["/subscriptions/acct".into()];
+    fixture.service.sign_in();
+    let fixture = fixture.restarted();
+    fixture.service.sonarr();
+    fixture.set(|config| config.sonarr.search_without_premium = true);
+    fixture.sonarr.state().library = vec![series()];
+    fixture.subscribe().await;
+    fixture.release("NEW", &["ja-JP"]);
+    let error = fixture.check().await.error.unwrap();
+    assert!(error.contains("did not confirm"), "{error}");
+    let requests = fixture.scheduler.services.requests.status().await.unwrap();
+    assert!(requests.is_empty() && fixture.queued().is_empty());
+
+    fixture.crunchyroll.shows().broken.clear();
+    assert_eq!(fixture.check().await.added, 1);
+    assert_eq!(fixture.queued()[0].id, "NEW");
+}
+
+#[tokio::test]
 async fn files_in_sonarr_are_not_downloaded_again() {
     let fixture = fixture();
     fixture.service.sonarr();
@@ -307,8 +329,8 @@ async fn pausing_and_the_interval_are_kept() {
     fixture.release("NEW", &["ja-JP"]);
     let configure = |scheduler: &Scheduler, enabled, interval_minutes| {
         scheduler.configure(Settings {
-            enabled,
-            interval_minutes,
+            enabled: Some(enabled),
+            interval_minutes: Some(interval_minutes),
             ..Settings::default()
         })
     };
@@ -333,6 +355,14 @@ async fn pausing_and_the_interval_are_kept() {
         let refused = configure(&fixture.scheduler, true, interval);
         assert!(matches!(refused, Err(Problem::Invalid(_))));
     }
+
+    let only_subtitles = Settings {
+        subtitles: Some(vec!["en-US".into()]),
+        ..Settings::default()
+    };
+    fixture.scheduler.configure(only_subtitles).unwrap();
+    assert_eq!(fixture.status()["enabled"], true);
+    assert_eq!(fixture.status()["intervalMinutes"], 1);
 }
 
 #[tokio::test]
@@ -411,14 +441,16 @@ async fn new_shows_in_a_chosen_language_are_added_once() {
     fixture.session_starts().await;
     let configure = |languages: Option<Vec<String>>| {
         fixture.scheduler.configure(Settings {
-            enabled: true,
-            interval_minutes: 15,
+            enabled: Some(true),
+            interval_minutes: Some(15),
             adds_new_shows: Some(true),
             languages,
             subtitles: Some(vec!["fr-FR".into()]),
         })
     };
+    let before = fixture.status();
     assert!(configure(None).is_err());
+    assert_eq!(fixture.status(), before);
     configure(Some(vec!["en-US".into()])).unwrap();
 
     fixture.release("E1", &["ja-JP", "en-US"]);

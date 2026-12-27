@@ -46,10 +46,8 @@ async fn status(State(state): State<AppState>) -> Json<Status> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsRequest {
-    #[serde(default)]
-    enabled: bool,
-    #[serde(default)]
-    interval_minutes: i32,
+    enabled: Option<bool>,
+    interval_minutes: Option<i32>,
     auto_add_new_series: Option<bool>,
     auto_add_languages: Option<Vec<String>>,
     auto_add_subtitles: Option<Vec<String>>,

@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use super::*;
 use crate::test_support::{Answer, Seen, StandIn};
 
@@ -54,7 +56,7 @@ async fn a_fresh_sign_in_is_used_until_it_needs_renewing() {
     }
     assert!(!service.seen().iter().any(is_renewal));
     assert_eq!(session.status().profile.unwrap().username, "viewer");
-    assert!(session.status().has_premium);
+    assert_eq!(session.status().premium, Some(true));
     assert_eq!(session.viewer(), "acct|p2|");
 
     assert!(session.renew(true).await);
@@ -115,6 +117,60 @@ async fn after_a_failed_renewal_the_session_is_kept_and_visitors_can_browse() {
     let attempts = session.renewing.lock().await;
     let wait = attempts.next.unwrap() - Instant::now();
     assert!(wait > Duration::from_secs(100) && wait <= Duration::from_secs(120));
+}
+
+/// The stand-in blocks a thread while it answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_renewal_that_nobody_waits_for_is_not_lost() {
+    let valid = Mutex::new("saved".to_owned());
+    let service = StandIn::new(move |request| {
+        if !is_renewal(request) {
+            return account(request);
+        }
+        let mut valid = valid.lock().unwrap();
+        if request.form()["refresh_token"] != *valid {
+            return Answer::new(400, r#"{"error":"invalid_grant"}"#);
+        }
+        *valid = "rotated".into();
+        std::thread::sleep(Duration::from_millis(300));
+        Answer::ok(GRANT)
+    });
+    save(&service, -1);
+    let session = service.session();
+    let left = tokio::time::timeout(Duration::from_millis(100), session.renew(false)).await;
+    assert!(left.is_err(), "the answer came too early for this test");
+    session.settle().await;
+    let saved = std::fs::read_to_string(token_file(&service)).unwrap();
+    assert!(saved.contains("rotated"));
+    assert!(session.renew(true).await);
+}
+
+#[tokio::test]
+async fn a_subscription_that_was_known_stays_until_crunchyroll_answers() {
+    let status = Arc::new(Mutex::new(500));
+    let answers = status.clone();
+    let service = StandIn::new(move |request| match request.path.as_str() {
+        "/subs/v3/subscriptions/acct" => match *answers.lock().unwrap() {
+            200 => account(request),
+            status => Answer::new(status, ""),
+        },
+        _ => account(request),
+    });
+    save(&service, 30);
+    let session = service.session();
+    let premium = |answer: u16| {
+        *status.lock().unwrap() = answer;
+        let session = session.clone();
+        async move {
+            assert!(session.account().await.is_some());
+            session.load_profiles().await;
+            session.status().premium
+        }
+    };
+    assert_eq!(premium(500).await, None);
+    assert_eq!(premium(200).await, Some(true));
+    assert_eq!(premium(500).await, Some(true));
+    assert_eq!(premium(404).await, Some(false));
 }
 
 #[tokio::test]

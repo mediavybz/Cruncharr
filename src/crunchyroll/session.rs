@@ -2,14 +2,16 @@
 //!
 //! Access tokens last only minutes. Renewing one also replaces the token used for renewing, and
 //! using an old one twice makes Crunchyroll end the whole session. So only one renewal runs at a
-//! time, and its result is saved before anything else happens.
+//! time, and its result is saved before anything else happens, even if nobody waits for it any more.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, TimeDelta};
 use reqwest::StatusCode;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -24,6 +26,8 @@ use crate::{files, json};
 
 /// Renews a token this long before it ends, so it lasts for the request it is used for.
 const RENEW_EARLY: TimeDelta = TimeDelta::seconds(60);
+/// How long the end of the app may be delayed by a renewal.
+const LAST_RENEWAL: Duration = Duration::from_secs(5);
 const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
 const BETWEEN_CLIENT_UPDATES: Duration = Duration::from_secs(10 * 60);
 /// How long the profile and the subscription are trusted before they are loaded again.
@@ -47,7 +51,8 @@ struct State {
     profile: Option<Profile>,
     profiles: Vec<Profile>,
     profile_loaded: Option<Instant>,
-    has_premium: bool,
+    /// Missing until Crunchyroll has answered.
+    premium: Option<bool>,
     /// Why the saved sign-in cannot be used right now.
     error: Option<String>,
     clients: Clients,
@@ -130,7 +135,8 @@ pub struct Account {
 pub struct Status {
     pub profile: Option<Profile>,
     pub profiles: Vec<Profile>,
-    pub has_premium: bool,
+    /// Missing if somebody is signed in, but it is not known right now what they pay for.
+    pub premium: Option<bool>,
     pub error: Option<String>,
 }
 
@@ -161,7 +167,7 @@ impl State {
         self.token = None;
         self.profile = None;
         self.profiles.clear();
-        self.has_premium = false;
+        self.premium = None;
         self.error = None;
     }
 }
@@ -198,7 +204,7 @@ impl Session {
             profile: None,
             profiles: Vec::new(),
             profile_loaded: None,
-            has_premium: false,
+            premium: None,
             error: None,
             clients: Clients::from_settings(&settings.crunchyroll),
         };
@@ -215,10 +221,14 @@ impl Session {
     pub fn status(&self) -> Status {
         let state = self.state.read().unwrap();
         let works = state.token.is_some() && state.error.is_none();
+        let profile = state.profile.clone().filter(|_| works);
         Status {
-            profile: state.profile.clone().filter(|_| works),
+            premium: match state.token {
+                Some(_) => state.premium.filter(|_| profile.is_some()),
+                None => Some(false),
+            },
+            profile,
             profiles: state.profiles.clone(),
-            has_premium: works && state.profile.is_some() && state.has_premium,
             error: state.error.clone(),
         }
     }
@@ -242,7 +252,7 @@ impl Session {
 
     /// Brings back the saved sign-in, or signs in with the email address and password from the
     /// settings.
-    pub async fn start(&self) {
+    pub async fn start(self: &Arc<Self>) {
         let signed_in = if self.account().await.is_some() {
             Ok(())
         } else {
@@ -265,11 +275,15 @@ impl Session {
     }
 
     /// The signed-in user, with a token that can be used now.
-    pub async fn account(&self) -> Option<Account> {
+    pub async fn account(self: &Arc<Self>) -> Option<Account> {
         if !self.renew(false).await {
             return None;
         }
-        if self.state.read().unwrap().profile.is_none() {
+        let is_known = {
+            let state = self.state.read().unwrap();
+            state.profile.is_some() && state.premium.is_some()
+        };
+        if !is_known {
             self.load_profiles().await;
         }
         let state = self.state.read().unwrap();
@@ -282,7 +296,7 @@ impl Session {
     }
 
     /// A token for browsing the catalog: the user's own, or that of a visitor.
-    pub async fn catalog_token(&self) -> Result<String, Failure> {
+    pub async fn catalog_token(self: &Arc<Self>) -> Result<String, Failure> {
         if self.renew(false).await {
             if let Some(token) = &self.state.read().unwrap().token {
                 return Ok(token.access_token.clone());
@@ -322,7 +336,12 @@ impl Session {
 
     /// Makes sure the user's token can be used. False if nobody is signed in or it cannot be
     /// renewed right now.
-    pub async fn renew(&self, always: bool) -> bool {
+    pub async fn renew(self: &Arc<Self>, always: bool) -> bool {
+        let session = self.clone();
+        to_the_end(async move { session.renew_now(always).await }).await
+    }
+
+    async fn renew_now(&self, always: bool) -> bool {
         let mut attempts = self.renewing.lock().await;
         let Some(token) = self.state.read().unwrap().token.clone() else {
             return false;
@@ -418,7 +437,12 @@ impl Session {
         }
     }
 
-    pub async fn sign_in(&self, email: &str, password: &str) -> Result<(), String> {
+    pub async fn sign_in(self: &Arc<Self>, email: &str, password: &str) -> Result<(), String> {
+        let (session, email, password) = (self.clone(), email.to_owned(), password.to_owned());
+        to_the_end(async move { session.sign_in_now(&email, &password).await }).await
+    }
+
+    async fn sign_in_now(&self, email: &str, password: &str) -> Result<(), String> {
         let mut attempts = self.renewing.lock().await;
         tracing::info!("Signing in to Crunchyroll");
         let mut clients = self.state.read().unwrap().clients.clone();
@@ -429,6 +453,8 @@ impl Session {
         attempts.succeeded();
         let client = Some(signed_in.client).filter(|client| *client != usual);
         self.keep(Token::new(signed_in.grant, signed_in.device_id, client));
+        // It may be another account.
+        self.state.write().unwrap().premium = None;
         self.load_profiles().await;
         self.notifier.login_works().await;
         Ok(())
@@ -439,7 +465,21 @@ impl Session {
         self.forget();
     }
 
-    pub async fn switch_profile(&self, profile_id: &str, pin: Option<&str>) -> Result<(), String> {
+    pub async fn switch_profile(
+        self: &Arc<Self>,
+        profile_id: &str,
+        pin: Option<&str>,
+    ) -> Result<(), String> {
+        let (session, profile_id) = (self.clone(), profile_id.to_owned());
+        let pin = pin.map(str::to_owned);
+        to_the_end(async move {
+            let pin = pin.as_deref();
+            session.switch_profile_now(&profile_id, pin).await
+        })
+        .await
+    }
+
+    async fn switch_profile_now(&self, profile_id: &str, pin: Option<&str>) -> Result<(), String> {
         let _renewing = self.renewing.lock().await;
         let token = self
             .state
@@ -474,9 +514,14 @@ impl Session {
         }
     }
 
+    /// Before the app ends: waits a moment for a renewal that is still running.
+    pub async fn settle(&self) {
+        let _ = tokio::time::timeout(LAST_RENEWAL, self.renewing.lock()).await;
+    }
+
     /// Uses the settings again after the user changed them. Another kind of device brings its own
     /// saved sign-in.
-    pub async fn apply_settings(&self, before: &Config) {
+    pub async fn apply_settings(self: &Arc<Self>, before: &Config) {
         let settings = self.config.get();
         let endpoints = |config: &Config| {
             let crunchyroll = config.crunchyroll.clone();
@@ -518,14 +563,15 @@ impl Session {
         let Some(selected) = selected.filter(|profile| !profile.username.is_empty()) else {
             return;
         };
-        let has_premium = self.fetch_premium(&token).await;
+        let premium = self.fetch_premium(&token).await;
         {
             let mut state = self.state.write().unwrap();
             state.profile = Some(selected.clone());
             state.profiles = profiles;
-            state.profile_loaded = Some(Instant::now());
-            if let Some(has_premium) = has_premium {
-                state.has_premium = has_premium;
+            // Without an answer, what was known stays, and is asked for again soon.
+            if premium.is_some() {
+                state.premium = premium;
+                state.profile_loaded = Some(Instant::now());
             }
         }
         self.follow_profile_languages(&selected);
@@ -554,7 +600,17 @@ impl Session {
             funimation_subscriptions: Vec<Value>,
         }
         let path = format!("/subs/v3/subscriptions/{}", token.account_id);
-        let found: Subscription = self.fetch(&path, &token.access_token).await?;
+        let found = match self.ask(&path, &token.access_token).await {
+            Ok(found) => found,
+            // An account that never had a subscription.
+            Err(failure) if failure.status == Some(StatusCode::NOT_FOUND) => {
+                Subscription::default()
+            }
+            Err(failure) => {
+                tracing::warn!("Crunchyroll did not say whether this is Premium: {failure}");
+                return None;
+            }
+        };
         let products = [
             found.subscription_products,
             found.third_party_subscription_products,
@@ -564,15 +620,17 @@ impl Session {
         Some(products.iter().any(|products| !products.is_empty()))
     }
 
-    async fn fetch<T: serde::de::DeserializeOwned>(&self, path: &str, token: &str) -> Option<T> {
-        let request = self.http.get(&address(API, path)).bearer_auth(token);
-        let result = match self.http.load(request).await {
-            Ok(reply) => json::from_slice(reply.text.as_bytes()).map_err(|error| error.to_string()),
-            Err(failure) => Err(failure.to_string()),
-        };
-        result
-            .map_err(|error| tracing::warn!("Crunchyroll did not answer {path}: {error}"))
+    async fn fetch<T: DeserializeOwned>(&self, path: &str, token: &str) -> Option<T> {
+        let answer = self.ask(path, token).await;
+        answer
+            .map_err(|failure| tracing::warn!("Crunchyroll did not answer {path}: {failure}"))
             .ok()
+    }
+
+    async fn ask<T: DeserializeOwned>(&self, path: &str, token: &str) -> Result<T, Failure> {
+        let request = self.http.get(&address(API, path)).bearer_auth(token);
+        let reply = self.http.load(request).await?;
+        json::from_slice(reply.text.as_bytes()).map_err(|error| Failure::new(error.to_string()))
     }
 
     fn follow_profile_languages(&self, profile: &Profile) {
@@ -606,6 +664,14 @@ impl Session {
         }
         self.state.write().unwrap().sign_out();
     }
+}
+
+/// Runs work whose result must not get lost. Crunchyroll replaces the saved sign-in with its
+/// answer, so if a closed page or a stopped download took the work with it, the user would have to
+/// sign in again.
+async fn to_the_end<T: Send + 'static>(work: impl Future<Output = T> + Send + 'static) -> T {
+    let result = tokio::spawn(work).await;
+    result.expect("the work does not panic")
 }
 
 /// Makes the languages of the profile the default ones. True if that changes anything.

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, TimeDelta, Utc};
 
 use super::missing::{missing, wanted};
-use super::{contains, is_released, queued, Scheduler};
+use super::{contains, is_released, queued, Scheduler, Way};
 use crate::crunchyroll::Release;
 use crate::history::{has_language, Series};
 use crate::sonarr::Age;
@@ -55,7 +55,7 @@ impl Scheduler {
         if let Err(error) = result {
             tracing::warn!("History could not be brought up to date: {error}");
         }
-        if settings.auto_refresh_add_to_queue && self.services.session.status().has_premium {
+        if settings.auto_refresh_add_to_queue && self.way_now().await == Ok(Way::Download) {
             if let Err(error) = self.queue_missing().await {
                 tracing::warn!("Missing episodes could not be queued: {error}");
             }

@@ -99,6 +99,20 @@ fn unrelated_saves_leave_languages_alone_and_empty_selections_get_one() {
 }
 
 #[test]
+fn a_change_for_now_never_gets_into_the_file() {
+    let (_dir, store) = store("download:\n  output_dir: /downloads\n");
+    store.change_for_now(|config| config.download.output_dir = "/elsewhere".into());
+    let change = |config: &mut Config| {
+        config.download.default_audio = "de-DE".into();
+        Ok(())
+    };
+    store.update(change).unwrap();
+    assert_eq!(store.get().download.output_dir, "/elsewhere");
+    assert_eq!(store.get().download.default_audio, "de-DE");
+    assert_eq!(reopened(&store).download.output_dir, "/downloads");
+}
+
+#[test]
 fn a_refused_or_unsaved_change_applies_nothing() {
     let (dir, store) = store("");
     let before = store.get();
@@ -216,6 +230,16 @@ fn unsafe_paths_and_colours_are_refused() {
     assert_eq!(colour("#F47521").as_deref(), Some("#F47521"));
     assert_eq!(colour("red;}body{display:none").as_deref(), Some("#F47521"));
     assert_eq!(colour("").as_deref(), Some(""));
+}
+
+#[test]
+fn files_without_a_path_go_to_the_usual_place() {
+    let (_dir, store) = store("");
+    let usual = store.get();
+    let request = json!({"general": {"tokenFilePath": ""}, "queue": {"queueFilePath": ""}});
+    let config = save(&store, request).unwrap();
+    assert_eq!(config.token_file, usual.token_file);
+    assert_eq!(config.queue.queue_file_path, usual.queue.queue_file_path);
 }
 
 #[test]

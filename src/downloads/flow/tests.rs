@@ -123,7 +123,7 @@ fn open(has_ffmpeg: bool, change: impl FnOnce(&mut Config)) -> Fixture {
     };
     service.config.update(settings).unwrap();
     let config = service.config.clone();
-    let session = Arc::new(service.session());
+    let session = service.session();
     let catalog = Arc::new(Catalog::new(service.http(), session.clone()));
     let known = Arc::new(Sonarr::new(config.clone()).unwrap());
     let history = service.history_with(known.clone(), catalog.clone());
@@ -249,6 +249,10 @@ async fn an_episode_becomes_a_file_that_history_and_sonarr_know() {
     let report = Report::new(move |news| {
         heard.lock().unwrap().push(match news {
             News::Step(step) => step.doing,
+            News::WorksIn(folder) => {
+                assert!(folder.is_dir());
+                "works in its folder".into()
+            }
             News::Downloaded => "downloaded".into(),
         });
     });
@@ -385,9 +389,12 @@ async fn a_sign_in_that_cannot_be_renewed_now_is_tried_again() {
 #[tokio::test]
 async fn a_missing_answer_about_the_account_does_not_mean_that_nobody_is_signed_in() {
     let fixture = fixture(|_| {});
-    fixture.crunchyroll.shows().broken = vec!["/multiprofile".into(), "/profile".into()];
-    let failed = fixture.download(queued("E1")).await.unwrap_err();
-    assert!(failed.may_work_later, "{failed:?}");
+    let answers = [&["/multiprofile", "/profile"][..], &["/subscriptions/acct"]];
+    for missing in answers {
+        fixture.crunchyroll.shows().broken = missing.iter().map(|&path| path.into()).collect();
+        let failed = fixture.download(queued("E1")).await.unwrap_err();
+        assert!(failed.may_work_later, "{failed:?}");
+    }
     fixture.crunchyroll.shows().broken.clear();
     fixture.download(queued("E1")).await.unwrap();
 }
@@ -451,6 +458,23 @@ async fn an_episode_that_sonarr_has_is_not_downloaded() {
     let finished = fixture.download(queued("E1")).await.unwrap();
     assert!(finished.is_old && finished.path.is_none());
     assert_eq!(fixture.fetched(), 0);
+}
+
+#[tokio::test]
+async fn an_episode_waits_until_sonarr_can_be_told_about_it() {
+    let fixture = fixture(|config| {
+        config.sonarr.enabled = true;
+        config.sonarr.auto_add_series = true;
+    });
+    fixture.sonarr.state().library = vec![series()];
+    fixture.sonarr.state().is_down = true;
+    let failed = fixture.download(queued("E1")).await.unwrap_err();
+    assert!(failed.may_work_later, "{failed:?}");
+    assert_eq!(fixture.fetched(), 0);
+
+    fixture.sonarr.state().is_down = false;
+    fixture.app.sonarr.forget();
+    fixture.download(queued("E1")).await.unwrap();
 }
 
 #[tokio::test]

@@ -226,13 +226,34 @@ async fn a_download_waits_for_memory_and_says_so() {
     queue.add(episode("E1"));
     eventually("E1 starts", || downloads.has_started("E1")).await;
     let second = queue.add(episode("E2")).item.id;
-    let reason = "Waiting for RAM: next episode needs 3.0 GB; 8.0 of 10.0 GB in use";
+    let reason = "Waiting for RAM: next episode needs 3.0 GB; 11.0 of 10.0 GB in use or \
+                  kept for running downloads";
     eventually("E2 waits", || progress(&queue, &second).doing == reason).await;
     assert!(!downloads.has_started("E2"));
 
     setup.memory_in_use.store(GIB, Ordering::Relaxed);
     downloads.finish_download("E1");
     eventually("E2 starts", || downloads.has_started("E2")).await;
+}
+
+#[tokio::test]
+async fn downloads_that_have_just_started_count_as_memory() {
+    let setup = Setup::new(|config| {
+        config.download.simultaneous_downloads = 3;
+        config.download.use_temp_folder = true;
+        config.download.temp_memory_limit_gb = 7.0;
+    });
+    let (queue, downloads) = (setup.open(), &setup.downloads);
+    for name in ["E1", "E2", "E3"] {
+        queue.add(episode(name));
+    }
+    tokio::spawn(queue.clone().run());
+    eventually("E2 starts", || downloads.has_started("E2")).await;
+    // Each start makes the queue look again.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!downloads.has_started("E3"));
+    downloads.finish("E1");
+    eventually("E3 starts", || downloads.has_started("E3")).await;
 }
 
 #[tokio::test]

@@ -18,13 +18,14 @@ mod tools;
 mod workload;
 
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
 use serde::Deserialize;
 
 use crate::catalog::Episode;
+use crate::config;
 use crate::http::Failure;
 pub use fetch::{Fetcher, Fetching, NoFetcher, Order, Tracks};
 pub use fetch_program::FetchProgram;
@@ -79,6 +80,14 @@ impl From<Failure> for Failed {
     }
 }
 
+/// Removes what downloads left behind when the app was killed. Must not be called while any run.
+pub fn remove_leftovers(settings: &config::Download) {
+    if !settings.no_cleanup {
+        folder::remove_leftovers(Path::new(&settings.temp_dir));
+        folder::remove_leftovers(Path::new(&settings.output_dir));
+    }
+}
+
 /// What a download is doing right now.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -95,6 +104,8 @@ pub struct Report(Arc<dyn Fn(News) + Send + Sync>);
 
 pub enum News {
     Step(Step),
+    /// Where the unfinished files are.
+    WorksIn(PathBuf),
     /// Everything is downloaded. The rest is work for this computer, so the next download may
     /// start.
     Downloaded,
@@ -115,6 +126,10 @@ impl Report {
 
     pub fn step(&self, step: Step) {
         (self.0)(News::Step(step));
+    }
+
+    pub fn works_in(&self, folder: &Path) {
+        (self.0)(News::WorksIn(folder.to_owned()));
     }
 
     pub fn downloaded(&self) {

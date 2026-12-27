@@ -31,6 +31,8 @@ pub struct Season {
     pub id: String,
     pub title: String,
     pub number: i32,
+    /// Where it belongs in the show, whatever its number.
+    pub place: i32,
     /// As Crunchyroll answers, without what the show and the season tell already.
     pub episodes: Vec<Value>,
 }
@@ -74,6 +76,7 @@ pub fn season(id: &str, number: i32, episodes: &[(&str, &str)]) -> Season {
         id: id.into(),
         title: format!("Season {number}"),
         number,
+        place: number,
         episodes: episodes.collect(),
     }
 }
@@ -120,7 +123,10 @@ impl FakeCrunchyroll {
                 let show = shows.list.iter().filter(|show| show.id == id);
                 let seasons = show.flat_map(|show| &show.seasons);
                 seasons
-                    .map(|s| json!({"id": s.id, "title": s.title, "season_number": s.number}))
+                    .map(|s| {
+                        json!({"id": s.id, "title": s.title, "season_number": s.number,
+                               "season_sequence_number": s.place})
+                    })
                     .collect()
             }
             ["cms", "seasons", id, "episodes"] => {

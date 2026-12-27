@@ -47,6 +47,8 @@ pub struct Finished {
     pub episode: Episode,
     /// Missing if Sonarr has the episode and nothing was downloaded.
     pub path: Option<PathBuf>,
+    /// What Crunchyroll did not give although it is wanted, such as `German audio`.
+    pub missing: Option<String>,
     /// The file was there before.
     pub is_old: bool,
 }

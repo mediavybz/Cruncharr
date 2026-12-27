@@ -161,6 +161,8 @@ impl DeviceClient {
 pub struct Clients {
     pub main: DeviceClient,
     pub second: DeviceClient,
+    /// The TV app as Crunchyroll made it, whatever the user chose for the other two.
+    usual_tv: DeviceClient,
 }
 
 #[derive(Deserialize)]
@@ -180,6 +182,7 @@ impl Clients {
         Self {
             main: DeviceClient::android_tv().with_settings(&settings.stream_endpoint),
             second: DeviceClient::android().with_settings(&settings.stream_endpoint_secondary),
+            usual_tv: DeviceClient::android_tv(),
         }
     }
 
@@ -187,7 +190,7 @@ impl Clients {
     pub(super) fn tv(&self) -> DeviceClient {
         match self.main.is_tv() {
             true => self.main.clone(),
-            false => DeviceClient::android_tv(),
+            false => self.usual_tv.clone(),
         }
     }
 
@@ -211,7 +214,12 @@ impl Clients {
     }
 
     fn use_newer(&mut self, found: &[Current]) {
-        for (client, kind) in [(&mut self.main, "tv"), (&mut self.second, "mobile")] {
+        let clients = [
+            (&mut self.main, "tv"),
+            (&mut self.second, "mobile"),
+            (&mut self.usual_tv, "tv"),
+        ];
+        for (client, kind) in clients {
             let newer = found.iter().find(|current| {
                 current.kind.eq_ignore_ascii_case(kind)
                     && !current.authorization.is_empty()
@@ -260,6 +268,7 @@ mod tests {
         let mut clients = Clients::from_settings(&settings);
         let before = clients.clone();
 
+        assert_eq!(clients.tv(), clients.main);
         clients.use_newer(&[
             current("TV", "3.75.0", "1"),
             current("mobile", "9.0.0", "1"),
@@ -272,6 +281,19 @@ mod tests {
         );
         assert_eq!(clients.main.authorization, "Basic tv");
         assert_eq!(clients.main.version(), [3, 129, 0]);
+    }
+
+    #[test]
+    fn a_code_can_be_asked_for_as_the_current_tv_app_beside_another_device() {
+        let mut settings = config::Crunchyroll::default();
+        settings.stream_endpoint.use_default = false;
+        settings.stream_endpoint.endpoint = "web/firefox".into();
+        let mut clients = Clients::from_settings(&settings);
+        let chosen = clients.main.clone();
+        clients.use_newer(&[current("tv", "9.0.0", "1")]);
+        assert_eq!(clients.main, chosen);
+        assert_eq!(clients.tv().version(), [9, 0, 0]);
+        assert!(clients.tv().is_tv());
     }
 
     #[tokio::test]

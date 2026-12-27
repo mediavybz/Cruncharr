@@ -172,6 +172,8 @@ pub struct SeasonDetail {
     pub id: String,
     pub title: String,
     pub season_number: i32,
+    /// Its place in the series. Several seasons can have the same number.
+    pub season_sequence_number: f64,
     pub identifier: Option<String>,
 }
 

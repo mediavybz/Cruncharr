@@ -10,6 +10,8 @@ use crate::crunchyroll::{SeasonDetail, TextLanguage};
 struct Fetched {
     series_id: String,
     seasons: Vec<(String, Vec<Episode>)>,
+    /// The ids of all seasons, also of those that were not loaded, in Crunchyroll's order.
+    order: Vec<String>,
     /// False if some season could not be loaded.
     is_complete: bool,
     /// Title, description and cover.
@@ -68,8 +70,11 @@ impl History {
         let details = details
             .inspect_err(|error| tracing::warn!("{series_id} could not be loaded: {error}"))
             .ok();
+        let place = |season: &SeasonDetail| season.season_sequence_number;
+        seasons.sort_by(|a, b| place(a).total_cmp(&place(b)));
         let mut fetched = Fetched {
             series_id,
+            order: seasons.iter().map(|season| season.id.clone()).collect(),
             seasons: Vec::new(),
             is_complete: true,
             details,
@@ -159,9 +164,18 @@ fn apply(
     if removes_missing {
         remove_unavailable(show);
     }
-    // A season that Crunchyroll added later may belong before the known ones.
+    // A season that Crunchyroll added later may belong before the known ones. Parts of a season
+    // often share its number.
     let number = |season: &Season| season.number.trim().parse().unwrap_or(f64::MAX);
-    show.seasons.sort_by(|a, b| number(a).total_cmp(&number(b)));
+    let place = |season: &Season| {
+        let mut order = fetched.order.iter();
+        let place = order.position(|id| id.eq_ignore_ascii_case(&season.id));
+        place.unwrap_or(usize::MAX)
+    };
+    show.seasons.sort_by(|a, b| {
+        let by_number = number(a).total_cmp(&number(b));
+        by_number.then_with(|| place(a).cmp(&place(b)))
+    });
     shows.retain(|show| show.id != *id || !show.seasons.is_empty());
 }
 

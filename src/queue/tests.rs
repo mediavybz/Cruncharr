@@ -23,6 +23,7 @@ struct Staged {
     downloaded: watch::Sender<HashSet<String>>,
     processed: watch::Sender<HashSet<String>>,
     failure: Mutex<Option<Failed>>,
+    missing: Mutex<Option<String>>,
 }
 
 impl Staged {
@@ -66,6 +67,7 @@ impl Downloader for Staged {
             Ok(Finished {
                 episode,
                 path: Some("/downloads/file.mkv".into()),
+                missing: self.missing.lock().unwrap().clone(),
                 is_old: false,
             })
         })
@@ -184,6 +186,26 @@ async fn the_next_download_starts_while_the_last_one_is_processed() {
     downloads.finish("E2");
     eventually("all end", || queue.view().active_downloads == 0).await;
     assert_eq!(progress(&queue, &first).state, State::Done);
+}
+
+#[tokio::test]
+async fn an_incomplete_download_says_what_is_missing() {
+    let setup = Setup::new(|config| config.remove_finished_download = true);
+    let (queue, downloads) = (setup.start(), &setup.downloads);
+    downloads.finish("E1");
+    queue.add(episode("E1"));
+    eventually("a complete one leaves", || ids(&queue).is_empty()).await;
+
+    *downloads.missing.lock().unwrap() = Some("German audio".into());
+    downloads.finish("E2");
+    let id = queue.add(episode("E2")).item.id;
+    let is_done = || progress(&queue, &id).state == State::Done;
+    eventually("E2 ends", is_done).await;
+    a_moment().await;
+    assert_eq!(
+        progress(&queue, &id).doing,
+        "Complete, but without German audio"
+    );
 }
 
 #[tokio::test]

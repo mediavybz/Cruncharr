@@ -151,6 +151,8 @@ fn open(has_ffmpeg: bool, change: impl FnOnce(&mut Config)) -> Fixture {
     let service = StandIn::new(move |request| {
         if request.path == "/subtitles" {
             crate::test_support::Answer::ok(SUBTITLES)
+        } else if request.path == "/gone" {
+            crate::test_support::Answer::missing()
         } else if request.path.starts_with("/api/v3/") {
             second.answer(request)
         } else {
@@ -595,11 +597,15 @@ async fn a_file_that_only_history_does_not_know_is_accepted_before_anything_is_l
 #[tokio::test]
 async fn tracks_that_nobody_can_watch_do_not_become_a_file() {
     let fixture = fixture(|_| {});
-    let troubles: [(Trouble, &str); 3] = [
+    let troubles: [(Trouble, &str); 4] = [
         (|tracks| tracks.videos.clear(), "sent no video"),
         (|tracks| tracks.audio.clear(), "sent no Japanese audio"),
         (
             |tracks| tracks.audio[0].locale = "en-US".into(),
+            "sent no Japanese audio",
+        ),
+        (
+            |tracks| tracks.audio[0].is_description = true,
             "sent no Japanese audio",
         ),
     ];
@@ -616,6 +622,31 @@ async fn tracks_that_nobody_can_watch_do_not_become_a_file() {
         assert!(failed.reason.contains("cannot be played"), "{failed:?}");
     }
     assert!(fixture.files().is_empty());
+}
+
+#[tokio::test]
+async fn a_download_tells_which_languages_crunchyroll_did_not_give() {
+    let fixture = fixture(|config| {
+        config.download.soft_subs = vec!["en-US".into(), "de-DE".into()];
+    });
+    *fixture.trouble.lock().unwrap() = |tracks| {
+        tracks.audio.retain(|file| file.locale == "ja-JP");
+        tracks.subtitles.push(Subtitle {
+            locale: "de-DE".into(),
+            address: "https://www.crunchyroll.com/gone".into(),
+            ..tracks.subtitles[0].clone()
+        });
+    };
+    let episode = Episode {
+        selected_dubs: Some(vec!["ja-JP".into(), "en-US".into()]),
+        ..queued("E1")
+    };
+    let finished = fixture.download(episode).await.unwrap();
+    let missing = finished.missing.unwrap();
+    assert_eq!(missing, "English audio and German subtitles");
+    let downloads = fixture.app.history.downloads(0, 9).unwrap();
+    assert_eq!(downloads[0].audio_languages, ["ja-JP"]);
+    assert_eq!(downloads[0].subtitle_languages, ["en-US"]);
 }
 
 #[tokio::test]

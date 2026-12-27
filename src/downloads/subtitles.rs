@@ -8,8 +8,10 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex::Regex;
+use reqwest::StatusCode;
 use serde::Deserialize;
 
+use super::choice::distinct;
 use crate::config::Download;
 use crate::http::{outside, send, Http};
 use crate::languages;
@@ -60,17 +62,32 @@ pub struct SubtitleFile {
     pub is_signs: bool,
 }
 
-/// Downloads the wanted tracks into a folder. A track that cannot be loaded is left out, but it is
-/// a failure if none can.
+/// The wanted tracks, as far as Crunchyroll has them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Loaded {
+    pub files: Vec<SubtitleFile>,
+    /// The languages of tracks that Crunchyroll lists but does not have.
+    pub missing: Vec<String>,
+}
+
+/// Why a track could not be loaded.
+struct Problem {
+    reason: String,
+    /// Crunchyroll does not have the track, so asking again later does not help.
+    is_gone: bool,
+}
+
+/// Downloads the wanted tracks into a folder. It is a failure if a language is missing that may
+/// be there later, or if nothing could be loaded.
 pub async fn load(
     http: &Http,
     available: &[Subtitle],
     languages: &[String],
     settings: &Download,
     folder: &Path,
-) -> Result<Vec<SubtitleFile>, String> {
-    let mut files = Vec::new();
-    let mut last_problem = None;
+) -> Result<Loaded, String> {
+    let mut files: Vec<SubtitleFile> = Vec::new();
+    let mut problems = Vec::new();
     let mut known = HashSet::new();
     for subtitle in available {
         let kind = (
@@ -86,9 +103,10 @@ pub async fn load(
         }
         let text = match text_of(http, subtitle).await {
             Ok(text) => text,
-            Err(reason) => {
-                tracing::warn!("Subtitle {} is left out: {reason}", subtitle.locale);
-                last_problem = Some(reason);
+            Err(problem) => {
+                let (locale, reason) = (&subtitle.locale, &problem.reason);
+                tracing::warn!("Subtitle {locale} could not be loaded: {reason}");
+                problems.push((subtitle, problem));
                 continue;
             }
         };
@@ -108,11 +126,8 @@ pub async fn load(
             write!(name, "_{}", files.len()).expect("writing to a text never fails");
         }
         let path = folder.join(format!("{name}.{extension}"));
-        if let Err(error) = tokio::fs::write(&path, text).await {
-            tracing::warn!("Subtitle {} is left out: {error}", subtitle.locale);
-            last_problem = Some(error.to_string());
-            continue;
-        }
+        let written = tokio::fs::write(&path, text).await;
+        written.map_err(|error| format!("{} cannot be written: {error}", path.display()))?;
         known.insert(kind);
         files.push(SubtitleFile {
             path,
@@ -121,21 +136,41 @@ pub async fn load(
             is_signs: subtitle.is_signs(),
         });
     }
-    match last_problem {
-        Some(reason) if files.is_empty() => {
-            Err(format!("No subtitles could be downloaded: {reason}"))
-        }
-        _ => Ok(files),
+    // Another track of the language may do as well, but signs do not replace the dialogue.
+    let has_other = |failed: &Subtitle| {
+        files.iter().any(|file| {
+            file.locale.eq_ignore_ascii_case(&failed.locale)
+                && (failed.is_signs() || !file.is_signs)
+        })
+    };
+    problems.retain(|(subtitle, _)| !has_other(subtitle));
+    let is_failure = |problem: &Problem| files.is_empty() || !problem.is_gone;
+    if let Some((subtitle, problem)) = problems.iter().find(|(_, problem)| is_failure(problem)) {
+        let (language, reason) = (languages::find(&subtitle.locale).name, &problem.reason);
+        return Err(format!(
+            "The {language} subtitles could not be downloaded: {reason}"
+        ));
     }
+    let missing = distinct(problems.iter().map(|(subtitle, _)| &subtitle.locale));
+    Ok(Loaded { files, missing })
 }
 
-async fn text_of(http: &Http, subtitle: &Subtitle) -> Result<String, String> {
+async fn text_of(http: &Http, subtitle: &Subtitle) -> Result<String, Problem> {
     let mut attempt = 1;
     loop {
         let problem = match send(http.get(&outside(&subtitle.address))).await {
             Ok(reply) if !reply.text.trim().is_empty() => return Ok(reply.text),
-            Ok(_) => "the file is empty".to_owned(),
-            Err(failure) => failure.to_string(),
+            Ok(_) => Problem {
+                reason: "the file is empty".into(),
+                is_gone: true,
+            },
+            Err(failure) => Problem {
+                is_gone: matches!(
+                    failure.status,
+                    Some(StatusCode::NOT_FOUND | StatusCode::GONE)
+                ),
+                reason: failure.into(),
+            },
         };
         if attempt == ATTEMPTS {
             return Err(problem);
@@ -443,16 +478,12 @@ mod tests {
 
     #[tokio::test]
     async fn wanted_tracks_are_loaded_once() {
-        let service = StandIn::new(|request| match request.path.as_str() {
-            "/de-DE" => Answer::missing(),
-            _ => Answer::ok("[Script Info]\nTitle: x\n"),
-        });
+        let service = StandIn::new(|_| Answer::ok("[Script Info]\nTitle: x\n"));
         let available = [
             subtitle("en-US", Some("ja-JP"), false),
             subtitle("en-US", Some("en-US"), false),
             subtitle("en-US", Some("ja-JP"), true),
             subtitle("en-US", Some("de-DE"), false),
-            subtitle("de-DE", Some("ja-JP"), false),
             subtitle("fr-FR", Some("ja-JP"), false),
         ];
         let wanted = ["en-US".to_owned(), "de-DE".to_owned()];
@@ -460,7 +491,7 @@ mod tests {
         let names = async |settings: &Download, wanted: &[String]| {
             let folder = service.dir.path();
             let files = load(&http, &available, wanted, settings, folder).await;
-            let files = files.unwrap();
+            let files = files.unwrap().files;
             let names = files.iter().map(|file| {
                 assert!(file.path.is_file());
                 file.path
@@ -491,6 +522,59 @@ mod tests {
         );
     }
 
+    /// What becomes of French subtitles, their signs and German ones if Crunchyroll answers like
+    /// this to the French.
+    async fn with_french(
+        dialogue: fn() -> Answer,
+        signs: fn() -> Answer,
+    ) -> Result<Loaded, String> {
+        let service = StandIn::new(move |request| match request.path.as_str() {
+            "/fr-FR" => dialogue(),
+            "/signs" => signs(),
+            _ => Answer::ok("Text"),
+        });
+        let available = [
+            subtitle("fr-FR", Some("ja-JP"), false),
+            Subtitle {
+                address: "https://www.crunchyroll.com/signs".into(),
+                ..subtitle("fr-FR", Some("fr-FR"), false)
+            },
+            subtitle("de-DE", Some("ja-JP"), false),
+        ];
+        let settings = Download {
+            include_signs_subs: true,
+            ..settings()
+        };
+        let wanted = ["all".to_owned()];
+        let folder = service.dir.path();
+        load(&service.http(), &available, &wanted, &settings, folder).await
+    }
+
+    #[tokio::test]
+    async fn a_language_that_crunchyroll_does_not_have_is_named() {
+        let there = || Answer::ok("Text");
+        for gone in [Answer::missing, || Answer::new(410, ""), || Answer::ok("")] {
+            let loaded = with_french(gone, there).await.unwrap();
+            assert_eq!(loaded.missing, ["fr-FR"], "signs are not the dialogue");
+            assert_eq!(loaded.files.len(), 2);
+        }
+        let loaded = with_french(there, Answer::missing).await.unwrap();
+        assert_eq!(loaded.missing, [""; 0], "the dialogue is there");
+    }
+
+    #[tokio::test]
+    async fn a_language_that_may_come_later_fails_the_download() {
+        let answers = [
+            || Answer::new(403, ""),
+            || Answer::new(429, ""),
+            || Answer::new(503, ""),
+        ];
+        for answer in answers {
+            let reason = with_french(answer, answer).await.unwrap_err();
+            assert!(reason.starts_with("The French subtitles"), "{reason}");
+        }
+    }
+
     #[tokio::test]
     async fn a_download_without_any_of_its_subtitles_fails() {
         let answers = Arc::new(Mutex::new(vec![Answer::ok("Late"), Answer::ok(" \n")]));
@@ -512,13 +596,13 @@ mod tests {
             load(&http, &available, &[wanted.to_owned()], &settings(), folder).await
         };
         assert_eq!(
-            load("en-US").await.unwrap().len(),
+            load("en-US").await.unwrap().files.len(),
             1,
             "after an empty answer"
         );
         let reason = load("de-DE").await.unwrap_err();
-        assert!(reason.starts_with("No subtitles could be downloaded"));
-        assert_eq!(load("fr-FR").await, Ok(Vec::new()), "there are none");
+        assert!(reason.starts_with("The German subtitles could not be downloaded"));
+        assert_eq!(load("fr-FR").await, Ok(Loaded::default()), "there are none");
     }
 
     #[test]

@@ -343,7 +343,7 @@ impl Session {
     }
 
     async fn visit(&self) -> Result<Grant, Failure> {
-        let Clients { main, second } = self.state.read().unwrap().clients.clone();
+        let Clients { main, second, .. } = self.state.read().unwrap().clients.clone();
         let mut failure = Failure::new("no client");
         for client in [DeviceClient::website(VISITOR_CLIENT), main, second] {
             let form = client.form("client_id", &login::new_id());

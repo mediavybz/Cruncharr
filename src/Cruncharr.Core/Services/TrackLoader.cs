@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net.Http.Headers;
 using System.Text.RegularExpressions;
 using Cruncharr.Core.Configuration;
 using Cruncharr.Core.Models;
@@ -635,9 +636,9 @@ public class TrackLoader
             {
                 rateLimited = true;
                 retryDelaySeconds = GetRetryDelaySeconds(retryAttempt, config);
-                if (headers.TryGetValue("retry-after", out var retryAfter) && int.TryParse(retryAfter, out var parsedRetryAfter))
+                if (headers.TryGetValue("retry-after", out var retryAfter))
                 {
-                    retryDelaySeconds = parsedRetryAfter;
+                    retryDelaySeconds = SecondsToWait(retryAfter, DateTimeOffset.UtcNow) ?? retryDelaySeconds;
                 }
                 continue;
             }
@@ -758,6 +759,15 @@ public class TrackLoader
         int attempt = Math.Max(0, retryAttempt);
         double delay = baseDelay * Math.Pow(2, attempt);
         return (int)Math.Min(maxDelay, delay);
+    }
+
+    /// <summary>What a Retry-After header asks for: seconds, or the time from which to try again.</summary>
+    internal static int? SecondsToWait(string retryAfter, DateTimeOffset now)
+    {
+        if (!RetryConditionHeaderValue.TryParse(retryAfter, out var asked)) return null;
+        var wait = asked.Delta ?? asked.Date!.Value - now;
+        const int longestDelay = int.MaxValue / 1000; // Task.Delay counts milliseconds.
+        return (int)Math.Clamp(Math.Ceiling(wait.TotalSeconds), 0, longestDelay);
     }
 
     private (bool Success, string? ErrorMessage) SelectStreamWithHardsub(PlaybackData playback, CruncharrConfig config)
@@ -1218,6 +1228,12 @@ public class TrackLoader
                 }
             }
         }
+
+        int Segments() => videoItems.Sum(item => item.segments.Count) + audioItems.Sum(item => item.segments.Count);
+        var listed = Segments();
+        videoItems = OpeningPromo.LeaveOut(videoItems);
+        audioItems = OpeningPromo.LeaveOut(audioItems);
+        if (Segments() < listed) _logger?.LogInformation("Left out an opening promo of {MediaGuid}", mediaGuid);
 
         if (videoItems.Count == 0 && audioItems.Count == 0)
         {

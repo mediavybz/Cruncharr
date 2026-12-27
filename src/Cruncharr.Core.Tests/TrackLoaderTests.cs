@@ -71,6 +71,31 @@ public sealed class TrackLoaderTests : IDisposable
     }
 
     [Fact]
+    public async Task AnOpeningPromoIsNotTakenForTheEpisode()
+    {
+        string[] promos =
+        [
+            FakeCrunchyroll.Period(5, "PROMO", trackPrefix: "better-", quality: 9),
+            FakeCrunchyroll.Period(5, "DUB", filePrefix: "promo-")
+        ];
+        foreach (var promo in promos)
+        {
+            _service.Promo = promo;
+            var tracks = await Load(["en-US"], []);
+            Assert.Equal("video of DUB", Content(tracks.Videos[0].Path));
+            Assert.Equal("sound of DUB", Content(Assert.Single(tracks.Audio).Path));
+        }
+    }
+
+    [Fact]
+    public async Task AShortPartAfterTheEpisodeIsKept()
+    {
+        _service.Ending = FakeCrunchyroll.Period(5, "DUB", filePrefix: "ending-");
+        var tracks = await Load(["en-US"], []);
+        Assert.Equal("video of DUBvideo of DUB", Content(tracks.Videos[0].Path));
+    }
+
+    [Fact]
     public async Task ARefusalSaysWhetherAnotherAttemptMakesSense()
     {
         _service.Refusal = """{"error":"Account maturity rating is lower than video rating"}""";
@@ -112,6 +137,10 @@ public sealed class TrackLoaderTests : IDisposable
         public List<string> Played { get; } = [];
         public List<string> Released { get; } = [];
         public string? Refusal { get; set; }
+        /// <summary>A period before the episode.</summary>
+        public string Promo { get; set; } = "";
+        /// <summary>A period after the episode.</summary>
+        public string Ending { get; set; } = "";
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -148,23 +177,33 @@ public sealed class TrackLoaderTests : IDisposable
             return $$"""{"audioLocale":"{{locale}}","token":"lock","url":"https://cdn.example.test/{{id}}/manifest.mpd","subtitles":{{subtitles}}}""";
         }
 
-        private static string Manifest(string id) => $"""
-            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT5S">
-              <Period duration="PT5S">
-                <AdaptationSet contentType="video" mimeType="video/mp4">
-                  <Representation id="v" bandwidth="1000000" width="1280" height="720" codecs="avc1.4d401f">
-                    <BaseURL>https://cdn.example.test/{id}/video/</BaseURL>
-                    <SegmentTemplate timescale="1" duration="5" startNumber="1" initialization="init.mp4" media="segment-$Number$.m4s" />
-                  </Representation>
-                </AdaptationSet>
-                <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="{(id == "ORIGINAL" ? "ja-JP" : "en-US")}">
-                  <Representation id="a" bandwidth="128000" codecs="mp4a.40.2" audioSamplingRate="48000">
-                    <BaseURL>https://cdn.example.test/{id}/sound/</BaseURL>
-                    <SegmentTemplate timescale="1" duration="5" startNumber="1" initialization="init.mp4" media="segment-$Number$.m4s" />
-                  </Representation>
-                </AdaptationSet>
-              </Period>
+        private string Manifest(string id) => $"""
+            <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static">
+              {Promo}
+              {Period(60, id)}
+              {Ending}
             </MPD>
             """;
+
+        public static string Period(int seconds, string id, string trackPrefix = "", string filePrefix = "", int quality = 1)
+        {
+            var files = $"""<SegmentTemplate timescale="1" duration="{seconds}" startNumber="1" initialization="{filePrefix}init.mp4" media="{filePrefix}segment-$Number$.m4s" />""";
+            return $"""
+                <Period duration="PT{seconds}S">
+                  <AdaptationSet contentType="video" mimeType="video/mp4">
+                    <Representation id="{trackPrefix}v" bandwidth="{quality}000000" width="1280" height="720" codecs="avc1.4d401f">
+                      <BaseURL>https://cdn.example.test/{id}/video/</BaseURL>
+                      {files}
+                    </Representation>
+                  </AdaptationSet>
+                  <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="{(id == "ORIGINAL" ? "ja-JP" : "en-US")}">
+                    <Representation id="{trackPrefix}a" bandwidth="{quality}28000" codecs="mp4a.40.2" audioSamplingRate="48000">
+                      <BaseURL>https://cdn.example.test/{id}/sound/</BaseURL>
+                      {files}
+                    </Representation>
+                  </AdaptationSet>
+                </Period>
+                """;
+        }
     }
 }

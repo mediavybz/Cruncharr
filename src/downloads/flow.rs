@@ -110,6 +110,7 @@ impl Downloads {
         Ok(Finished {
             episode,
             path: Some(made.path),
+            missing: made.missing,
             is_old: made.is_old,
         })
     }
@@ -399,6 +400,7 @@ fn old(episode: Episode, path: Option<PathBuf>) -> Finished {
     Finished {
         episode,
         path,
+        missing: None,
         is_old: true,
     }
 }

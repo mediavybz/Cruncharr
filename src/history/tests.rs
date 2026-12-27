@@ -398,6 +398,32 @@ async fn a_season_that_was_added_later_takes_its_place() {
 }
 
 #[tokio::test]
+async fn seasons_with_the_same_number_are_in_crunchyrolls_order() {
+    let (crunchyroll, _service, history) = followed().await;
+    let part = |id: &str, episode: &str, place| crate::test_support::crunchyroll::Season {
+        place,
+        ..season(id, 1, &[(episode, "Part")])
+    };
+    let order = || {
+        let show = &history.shows().unwrap()[0];
+        let seasons = show.seasons.iter().map(|season| season.id.clone());
+        seasons.collect::<Vec<_>>()
+    };
+    crunchyroll.shows().list[0].seasons = vec![
+        season("S2", 5, &[("E2", "Second")]),
+        part("LATE", "E4", 4),
+        season("S1", 1, &[("E1", "First")]),
+    ];
+    assert_eq!(history.refresh("SHOW", None).await, Ok(true));
+    assert_eq!(order(), ["S1", "LATE", "S2"]);
+
+    let middle = part("MIDDLE", "E3", 3);
+    crunchyroll.shows().list[0].seasons.push(middle);
+    assert_eq!(history.refresh("SHOW", Some("MIDDLE")).await, Ok(true));
+    assert_eq!(order(), ["S1", "MIDDLE", "LATE", "S2"]);
+}
+
+#[tokio::test]
 async fn an_old_entry_is_merged_into_the_real_show() {
     let crunchyroll = crunchyroll();
     let service = StandIn::with(&crunchyroll, &FakeSonarr::default());

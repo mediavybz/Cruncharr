@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::unbounded_channel;
 
-use super::existing::Contents;
+use super::existing::{in_words, without, Contents};
 use super::fetch::{Order, Tracks};
 use super::folder::{deliver, WorkFolder, PATIENCE};
 use super::memory::size_of_folder;
@@ -38,6 +38,8 @@ pub struct Made {
     pub path: PathBuf,
     pub dubs: Vec<String>,
     pub subs: Vec<String>,
+    /// What Crunchyroll did not give although it is wanted, in words.
+    pub missing: Option<String>,
     /// The file was there before.
     pub is_old: bool,
 }
@@ -75,7 +77,7 @@ impl Making<'_> {
             folder: folder.path().to_owned(),
             chosen,
         };
-        let subtitles = order.subtitles.clone();
+        let (further_dubs, subtitles) = (order.further_dubs.clone(), order.subtitles.clone());
         let mut loading = self.app.fetcher.fetch(order, self.report.clone());
         let tracks = loop {
             tokio::select! {
@@ -94,7 +96,8 @@ impl Making<'_> {
             return Ok(old);
         }
         let target = self.target(&quality);
-        let mut parts = self.collect(tracks, &subtitles, folder.path()).await?;
+        let missing_dubs = without(&further_dubs, &spoken(&tracks.audio));
+        let (mut parts, missing_subs) = self.collect(tracks, &subtitles, folder.path()).await?;
         parts.sort(settings);
         self.report.downloaded();
 
@@ -110,6 +113,7 @@ impl Making<'_> {
             path,
             dubs,
             subs,
+            missing: in_words(&missing_dubs, &missing_subs),
             is_old: false,
         })
     }
@@ -167,6 +171,7 @@ impl Making<'_> {
             path,
             dubs: contents.dubs,
             subs: contents.subs,
+            missing: None,
             is_old: true,
         }))
     }
@@ -179,8 +184,7 @@ impl Making<'_> {
             return missing("video");
         }
         let dub = &self.episode.audio_locale;
-        let has_dub = |file: &AudioFile| file.locale.eq_ignore_ascii_case(dub);
-        if !settings.no_audio && !tracks.audio.iter().any(has_dub) {
+        if !settings.no_audio && !choice::contains(&spoken(&tracks.audio), dub) {
             return missing(&format!("{} audio", languages::find(dub).name));
         }
         self.report.doing(79.0, "Checking video and audio...");
@@ -216,15 +220,17 @@ impl Making<'_> {
         }
     }
 
-    /// Adds everything besides video and audio. Only missing subtitles are worth failing for.
+    /// Adds everything besides video and audio, and tells which subtitles Crunchyroll does not
+    /// have. Only subtitles are worth failing for.
     async fn collect(
         &self,
         tracks: Tracks,
         languages: &[String],
         folder: &Path,
-    ) -> Result<Parts, Failed> {
+    ) -> Result<(Parts, Vec<String>), Failed> {
         let settings = &self.settings.download;
         let http = &self.app.http;
+        let mut missing = Vec::new();
         let mut parts = Parts {
             videos: tracks.videos,
             audio: tracks.audio,
@@ -234,10 +240,11 @@ impl Making<'_> {
             self.report.doing(80.0, "Downloading subtitles...");
             let available = &tracks.subtitles;
             let loaded = subtitles::load(http, available, languages, settings, folder).await;
-            parts.subtitles = loaded.map_err(Failed::for_now)?;
+            let loaded = loaded.map_err(Failed::for_now)?;
+            (parts.subtitles, missing) = (loaded.files, loaded.missing);
         }
         if settings.skip_muxing {
-            return Ok(parts);
+            return Ok((parts, missing));
         }
         if settings.mux_fonts {
             self.report.doing(81.0, "Extracting fonts...");
@@ -263,7 +270,7 @@ impl Making<'_> {
                 tracing::warn!("The dubs are not compared: {reason}");
             }
         }
-        Ok(parts)
+        Ok((parts, missing))
     }
 
     async fn cover(&self, folder: &Path) -> Option<PathBuf> {
@@ -380,6 +387,12 @@ impl Making<'_> {
         }
         separate(parts, settings.keep_audio_descriptions_separate)
     }
+}
+
+/// The languages of the dubs. A narrator who describes the picture does not replace one.
+fn spoken(audio: &[AudioFile]) -> Vec<String> {
+    let dubs = audio.iter().filter(|file| !file.is_description);
+    choice::distinct(dubs.map(|file| &file.locale))
 }
 
 /// Moves every dub so that it fits the video, which belongs to one of them.

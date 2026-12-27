@@ -331,12 +331,17 @@ fn outcome(result: &Result<Finished, Failed>) -> String {
     match result {
         Ok(Finished {
             path: Some(path),
+            missing,
             is_old,
             ..
-        }) => match is_old {
-            true => format!("was already downloaded: {}", path.display()),
-            false => format!("download complete: {}", path.display()),
-        },
+        }) => {
+            let path = path.display();
+            match (missing, is_old) {
+                (Some(missing), _) => format!("download complete, but without {missing}: {path}"),
+                (None, true) => format!("was already downloaded: {path}"),
+                (None, false) => format!("download complete: {path}"),
+            }
+        }
         Ok(_) => "Sonarr already has it".into(),
         Err(failed) => format!("download failed: {}", failed.reason),
     }

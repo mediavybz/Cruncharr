@@ -174,7 +174,7 @@ pub const GENERAL: &[Section] = &[Section {
         switch("Log Mode", "Enable verbose logging", "general.logMode"),
         switch(
             "Remove Finished Downloads",
-            "Auto-remove completed items from queue",
+            "Auto-remove completed items from queue, unless a language is missing",
             "general.removeFinishedDownload",
         ),
         text("Token File Path", "", "general.tokenFilePath"),

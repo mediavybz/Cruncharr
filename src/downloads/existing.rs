@@ -71,18 +71,27 @@ impl Contents {
 
     /// What is missing in words, or nothing if all of it is there.
     pub fn lacks(&self, dubs: &[String], subs: &[String]) -> Option<String> {
-        let missing = |wanted: &[String], found: &[String], kind: &str| {
-            let missing = wanted.iter().filter(|locale| !contains(found, locale));
-            let names: Vec<_> = missing.map(|locale| languages::find(locale).name).collect();
-            (!names.is_empty()).then(|| format!("{} {kind}", names.join(" and ")))
-        };
-        let missing = [
-            missing(dubs, &self.dubs, "audio"),
-            missing(subs, &self.subs, "subtitles"),
-        ];
-        let missing: Vec<_> = missing.into_iter().flatten().collect();
-        (!missing.is_empty()).then(|| missing.join(" and "))
+        in_words(&without(dubs, &self.dubs), &without(subs, &self.subs))
     }
+}
+
+/// The languages of the first list that are not in the second.
+pub fn without(wanted: &[String], found: &[String]) -> Vec<String> {
+    let missing = wanted.iter().filter(|locale| !contains(found, locale));
+    missing.cloned().collect()
+}
+
+/// Such as `Japanese audio and German subtitles`, or nothing without any languages.
+pub fn in_words(dubs: &[String], subs: &[String]) -> Option<String> {
+    let kinds = [(dubs, "audio"), (subs, "subtitles")];
+    let kinds = kinds.iter().filter(|(locales, _)| !locales.is_empty());
+    let texts: Vec<_> = kinds
+        .map(|(locales, kind)| {
+            let names: Vec<_> = locales.iter().map(|l| languages::find(l).name).collect();
+            format!("{} {kind}", names.join(" and "))
+        })
+        .collect();
+    (!texts.is_empty()).then(|| texts.join(" and "))
 }
 
 #[cfg(test)]

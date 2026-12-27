@@ -528,8 +528,9 @@ impl Queue {
             if let (Some(item), Some(result)) = (item, &result) {
                 record(item, result, &config);
                 failed_episode = Some(item.episode.clone());
-                let is_done = item.progress.state == State::Done;
-                if is_done && config.remove_finished_download {
+                // An incomplete one stays, or nobody would learn what is missing.
+                let is_complete = matches!(result, Ok(finished) if finished.missing.is_none());
+                if is_complete && config.remove_finished_download {
                     contents.items.retain(|item| item.id != id);
                 }
             }
@@ -569,10 +570,11 @@ fn record(item: &mut Item, result: &Result<Finished, Failed>, config: &Config) {
     match result {
         Ok(finished) => {
             tracing::info!("Finished {name}");
-            let doing = match (&finished.path, finished.is_old) {
-                (None, _) => "Already in Sonarr",
-                (Some(_), true) => "Already downloaded",
-                (Some(_), false) => "Complete",
+            let doing = match (&finished.path, &finished.missing, finished.is_old) {
+                (None, ..) => "Already in Sonarr".into(),
+                (_, Some(missing), _) => format!("Complete, but without {missing}"),
+                (_, None, true) => "Already downloaded".into(),
+                (_, None, false) => "Complete".into(),
             };
             item.progress = Progress {
                 percent: 100.0,

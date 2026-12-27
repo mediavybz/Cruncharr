@@ -384,7 +384,7 @@ public class ToM3u8Class
                                 }
                             }
 
-                            if (playlist.attributes.contentProtection != null)
+                            if (ObjectUtilities.GetMemberValue(playlist.attributes, "contentProtection") != null)
                             {
                                 mergedPlaylist.attributes.contentProtection = playlist.attributes.contentProtection;
                             }

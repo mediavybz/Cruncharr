@@ -518,7 +518,7 @@ body {
     white-space: nowrap;
     transition: background var(--transition), border-color var(--transition), color var(--transition);
 }
-.header-btn { padding: 7px 14px; background: var(--bg-tertiary); color: var(--text-primary); }
+.header-btn { padding: 7px 14px; background: var(--bg-tertiary); color: var(--text-primary); text-decoration: none; }
 .header-btn:hover:not(:disabled) { background: var(--bg-hover); }
 .header-btn.primary { background: var(--accent-fill); border-color: transparent; color: var(--on-accent); font-weight: 600; }
 .header-btn.primary:hover:not(:disabled) { background: var(--accent-fill-hover); }
@@ -570,6 +570,8 @@ body {
 .season-tabs .season-year-select { width: 110px; margin-left: auto; }
 
 .form-group { margin-bottom: 16px; }
+.login-code { display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+.login-code-value { padding: 8px 20px; background: var(--bg-tertiary); border-radius: var(--radius-sm); font-family: ui-monospace, Consolas, monospace; font-size: 2rem; font-weight: 600; letter-spacing: 0.2em; user-select: all; }
 .form-label { display: block; margin-bottom: 6px; font-size: var(--text-sm); font-weight: 500; }
 .form-input, .form-select {
     width: 100%;
@@ -831,6 +833,9 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
 .scheduler-control { display: flex; align-items: center; gap: 12px; }
 #scheduler-status { display: inline-flex; align-items: center; gap: 8px; }
 .queue-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.queue-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; }
+.queue-filter .search-field { width: 260px; }
+.queue-filter .season-tabs { margin-bottom: 0; }
 
 .download-item, .episode-multi-dub {
     display: flex;
@@ -962,6 +967,7 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
    ============================================================ */
 .history-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 20px; }
 .history-filter { position: relative; width: 260px; }
+.history-toolbar .form-select { width: 180px; }
 .history-view-options { display: flex; gap: 8px; margin-left: auto; }
 .history-status { margin-bottom: 16px; font-size: var(--text-sm); color: var(--text-secondary); }
 .history-status:empty { display: none; }
@@ -1229,6 +1235,7 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
     .stat-num { font-size: 1.35rem; }
     .queue-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     .scheduler-control { grid-column: 1 / -1; justify-content: space-between; }
+    .queue-filter .search-field { width: 100%; }
     .queue-actions { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     /* Thumbnail beside the title and actions, then progress and status across the full width. */
     .download-item { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 10px 12px; padding: 12px; }
@@ -1269,6 +1276,7 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
 
     .history-toolbar { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .history-filter, .history-view-options { grid-column: 1 / -1; width: 100%; margin-left: 0; }
+    .history-toolbar .form-select { width: 100%; }
     .history-view-options .segmented { flex: 1; }
     .history-view-options .segmented button { flex: 1; }
 

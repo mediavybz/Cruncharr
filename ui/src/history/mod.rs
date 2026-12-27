@@ -387,20 +387,79 @@ impl Order {
         match self {
             Self::Saved => {}
             Self::Title => shows.sort_by_cached_key(|show| show.title.to_lowercase()),
-            Self::MissingFirst => {
-                shows.sort_by_cached_key(|show| match (show.there(rules), show.total()) {
-                    (there, total) if total > 0 && there >= total => 2,
-                    (0, _) => 0,
-                    _ => 1,
-                })
-            }
+            Self::MissingFirst => shows.sort_by_cached_key(|show| match show.there(rules) {
+                _ if show.is_complete(rules) => 2,
+                0 => 0,
+                _ => 1,
+            }),
         }
+    }
+}
+
+/// Which shows of the History are listed. Kept for as long as the page is open.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Filter {
+    text: String,
+    /// The code of a language, or empty.
+    dub: String,
+    progress: Progress,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum Progress {
+    #[default]
+    Any,
+    Missing,
+    Complete,
+    New,
+}
+
+impl Progress {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::Any, "All series"),
+        (Self::Missing, "Missing episodes"),
+        (Self::Complete, "Complete"),
+        (Self::New, "New episodes"),
+    ];
+}
+
+impl Filter {
+    fn shows(&self, show: &Show, rules: &shows::Rules) -> bool {
+        let is_wanted = match self.progress {
+            Progress::Any => true,
+            Progress::Missing => !show.is_complete(rules),
+            Progress::Complete => show.is_complete(rules),
+            Progress::New => show.has_new_episodes,
+        };
+        is_wanted && show.has_text(&self.text) && (self.dub.is_empty() || show.is_dubbed(&self.dub))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_filter_looks_at_name_language_and_progress() {
+        let show = json!({"seriesTitle": "Bokurano", "seasons": [{"episodes": [
+            {"hasLocalArtifact": true, "availableDubLang": ["ja-JP", "en-US*"]},
+            {"hasLocalArtifact": false, "availableDubLang": ["ja-JP"]},
+        ]}]});
+        let show: Show = serde_json::from_value(show).unwrap();
+        let shows = |text: &str, dub: &str, progress| {
+            let (text, dub) = (text.into(), dub.into());
+            let filter = Filter {
+                text,
+                dub,
+                progress,
+            };
+            filter.shows(&show, &shows::Rules::default())
+        };
+        assert!(shows("", "", Progress::Any) && shows("boku", "en-US", Progress::Missing));
+        assert!(!shows("naruto", "", Progress::Any));
+        assert!(!shows("", "de-DE", Progress::Any));
+        assert!(!shows("", "", Progress::Complete) && !shows("", "", Progress::New));
+    }
 
     #[test]
     fn shows_with_missing_episodes_come_first_if_the_user_wants_so() {

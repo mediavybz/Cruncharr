@@ -746,6 +746,16 @@ pub const NOTIFICATIONS: &[Section] = &[
                 "",
                 "notifications.notifyUpdateAvailable",
             ),
+            switch(
+                "New Episode of a Tracked Series",
+                "",
+                "notifications.notifyTrackedSeriesReleased",
+            ),
+            switch(
+                "Login Expired",
+                "Also tells you when it works again",
+                "notifications.notifyLoginExpired",
+            ),
         ],
     },
 ];

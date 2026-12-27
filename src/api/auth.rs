@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 
 use super::guards::{client_address, AttemptLimit};
 use super::{ApiError, AppState, Body};
-use crate::crunchyroll::Profile;
+use crate::crunchyroll::{CodeSignIn, Profile};
 
 const LOGINS_PER_MINUTE: u32 = 10;
 
@@ -26,8 +26,10 @@ pub fn routes() -> Router<AppState> {
     ));
     Router::new()
         .route("/api/v1/auth/login", post(sign_in))
+        .route("/api/v1/auth/code", post(get_code))
         // Keeps password guessing, and a page that keeps trying, away from the account.
         .route_layer(middleware::from_fn_with_state(limit, limit_logins))
+        .route("/api/v1/auth/code/state", get(code_state))
         .route("/api/v1/auth/logout", post(sign_out))
         .route("/api/v1/auth/status", get(status))
         .route("/api/v1/auth/profiles", get(profiles))
@@ -176,6 +178,22 @@ async fn sign_in(
         "username": username,
         "hasPremium": status.premium == Some(true),
     })))
+}
+
+/// Starts a sign-in that the user confirms on Crunchyroll's website.
+async fn get_code(State(state): State<AppState>) -> Result<Json<CodeSignIn>, ApiError> {
+    let started = state.session.sign_in_with_code().await;
+    started.map(Json).map_err(|message| {
+        tracing::error!("Signing in with a code failed: {message}");
+        ApiError::new(StatusCode::BAD_GATEWAY, message)
+    })
+}
+
+/// How the last sign-in with a code is going.
+async fn code_state(State(state): State<AppState>) -> Result<Json<CodeSignIn>, ApiError> {
+    let last = state.session.code_sign_in();
+    last.map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "No code was asked for."))
 }
 
 async fn sign_out(State(state): State<AppState>) -> Json<Value> {

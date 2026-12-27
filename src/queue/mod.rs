@@ -292,6 +292,32 @@ impl Queue {
         self.keep(&mut contents);
     }
 
+    /// Lets an item start before all others that wait. False if there is no such item.
+    pub fn put_first(&self, id: &str) -> bool {
+        self.change(id, |contents| {
+            let waiting = contents.items.iter().filter(|item| {
+                item.progress.state == State::Queued && !contents.attempts.contains_key(&item.id)
+            });
+            let Some(earliest) = waiting.map(|item| item.added_at).min() else {
+                return;
+            };
+            // The file knows no order but this one.
+            if let Some(item) = contents.item(id).filter(|item| item.added_at > earliest) {
+                item.added_at = earliest - TimeDelta::microseconds(1);
+            }
+            contents.items.sort_by_key(|item| item.added_at);
+        })
+    }
+
+    /// Takes finished downloads off the list. Their files stay.
+    pub fn clear_finished(&self) {
+        let mut contents = self.contents();
+        contents
+            .items
+            .retain(|item| item.progress.state != State::Done);
+        self.keep(&mut contents);
+    }
+
     /// Keeps new downloads from starting. Those that run continue.
     pub fn pause_all(&self, is_paused: bool) {
         self.contents().is_paused = is_paused;

@@ -90,8 +90,19 @@ impl Notifier {
             .await;
     }
 
+    /// Reported only to those who heard that it had expired.
     pub async fn login_works(&self) {
-        *self.login_expired_sent.lock().await = false;
+        let was_expired = std::mem::take(&mut *self.login_expired_sent.lock().await);
+        if !was_expired {
+            return;
+        }
+        let payload = json!({
+            "event_type": "login_restored",
+            "title": "Crunchyroll login works again",
+            "message": "The Crunchyroll session was refreshed. Downloads can continue.",
+        });
+        self.send(|settings| settings.notify_login_expired, payload)
+            .await;
     }
 
     pub async fn update_available(&self, current: &str, latest: &str) {

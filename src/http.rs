@@ -24,6 +24,7 @@ pub struct Http {
 }
 
 pub struct Reply {
+    pub status: StatusCode,
     pub text: String,
     pub headers: HeaderMap,
 }
@@ -165,6 +166,7 @@ impl Http {
             .map_err(|e| e.to_string())?;
         let answer: Answer = serde_json::from_str(&reply.text).map_err(|e| e.to_string())?;
         Ok(Reply {
+            status: StatusCode::OK,
             text: answer.solution.response,
             headers: HeaderMap::new(),
         })
@@ -179,7 +181,11 @@ pub async fn send(request: RequestBuilder) -> Result<Reply, Failure> {
     let headers = response.headers().clone();
     let text = response.text().await.map_err(unanswered)?;
     if status.is_success() {
-        Ok(Reply { text, headers })
+        Ok(Reply {
+            status,
+            text,
+            headers,
+        })
     } else {
         let reason = format!("the server answered {status}");
         Err(Failure {

@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use super::*;
@@ -290,4 +291,106 @@ fn profile_languages_replace_only_what_nobody_chose() {
 
     config.download.sync_defaults_from_profile = false;
     assert!(!use_profile_languages(&mut config, &profile("c")));
+}
+
+/// Crunchyroll with one code after the other. `confirmed` answers the questions for the sign-in.
+fn with_codes(confirmed: impl Fn(usize) -> Answer + Send + Sync + 'static) -> StandIn {
+    let (codes, questions) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    StandIn::new(move |request| match request.path.as_str() {
+        "/auth/v1/device/code" => {
+            let number = codes.fetch_add(1, Ordering::SeqCst);
+            Answer::ok(format!(
+                r#"{{"user_code":"code{number}","device_code":"secret{number}","interval":0,"expires_in":300}}"#
+            ))
+        }
+        "/auth/v1/device/token" => confirmed(questions.fetch_add(1, Ordering::SeqCst)),
+        _ => account(request),
+    })
+}
+
+async fn code_result(session: &Session) -> CodeSignIn {
+    loop {
+        let last = session.code_sign_in().unwrap();
+        if last.state != CodeState::Waiting {
+            return last;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_confirmed_code_signs_in() {
+    let service = with_codes(|question| match question {
+        0 | 1 => Answer::new(204, ""),
+        2 => Answer::new(503, ""),
+        _ => Answer::ok(GRANT),
+    });
+    let session = service.session();
+    let started = session.sign_in_with_code().await.unwrap();
+    assert_eq!(
+        (started.code.as_str(), started.state),
+        ("code0", CodeState::Waiting)
+    );
+    assert_eq!(started.address, "https://www.crunchyroll.com/activate");
+    assert_eq!(code_result(&session).await.state, CodeState::Done);
+
+    assert_eq!(session.status().profile.unwrap().username, "viewer");
+    assert_eq!(session.account().await.unwrap().access_token, "account");
+    let seen = service.seen();
+    let question = seen
+        .iter()
+        .find(|request| request.path == "/auth/v1/device/token");
+    let question: Value = serde_json::from_str(&question.unwrap().body).unwrap();
+    assert_eq!(question["device_code"], "secret0");
+    let saved = std::fs::read_to_string(token_file(&service)).unwrap();
+    assert!(saved.contains("rotated") && saved.contains(question["device_id"].as_str().unwrap()));
+}
+
+#[tokio::test]
+async fn a_refused_code_leaves_the_session_alone() {
+    let service = with_codes(|_| Answer::new(400, r#"{"code":"invalid_field"}"#));
+    save(&service, 30);
+    let session = service.session();
+    session.sign_in_with_code().await.unwrap();
+    let result = code_result(&session).await;
+    assert_eq!(result.state, CodeState::Failed);
+    assert!(result.error.unwrap().contains("Get a new one"));
+    assert_eq!(session.account().await.unwrap().access_token, "old");
+}
+
+#[tokio::test]
+async fn only_the_last_code_counts() {
+    let service = with_codes(|_| Answer::new(204, ""));
+    let session = service.session();
+    session.sign_in_with_code().await.unwrap();
+    assert_eq!(session.sign_in_with_code().await.unwrap().code, "code1");
+    let questions = || {
+        let seen = service.seen();
+        let first = seen
+            .iter()
+            .filter(|request| request.body.contains("secret0"));
+        first.count()
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let before = questions();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        questions(),
+        before,
+        "nobody asks for the first one any more"
+    );
+    assert_eq!(session.code_sign_in().unwrap().state, CodeState::Waiting);
+}
+
+#[tokio::test]
+async fn a_retired_app_is_updated_before_it_gets_a_code() {
+    let service = StandIn::new(|request| match request.host.as_str() {
+        "codeberg.org" => Answer::ok(
+            r#"[{"type":"tv","version_name":"99.0.0","version_code":"1","Authorization":"Basic new"}]"#,
+        ),
+        _ if request.header("authorization") != "Basic new" => Answer::new(401, RETIRED),
+        _ => Answer::ok(r#"{"user_code":"abc","device_code":"secret","expires_in":300}"#),
+    });
+    let started = service.session().sign_in_with_code().await;
+    assert_eq!(started.unwrap().code, "abc");
 }

@@ -58,6 +58,8 @@ docker-compose up -d
    - Audio languages: `ja-JP` (Japanese) by default
    - Subtitles: `en-US` (English) by default
    - Adjust these in Settings; changes save automatically
+4. **Sign in** under Account to download: enter the code it shows on Crunchyroll's website,
+   or use your email address and password. On the command line, `cruncharr login` does the same.
 
 See [Sonarr requests](docs/sonarr-requests.md) for automatic series registration, completed-file imports, and guest requests.
 
@@ -158,9 +160,13 @@ and supported arguments.
 The backend exposes a REST API at `http://localhost:8585/api/v1/`:
 
 - `GET /api/v1/auth/status` - Auth status
+- `POST /api/v1/auth/code` - Get a code to confirm on Crunchyroll's website
+- `GET /api/v1/auth/code/state` - Whether the code was confirmed
 - `POST /api/v1/auth/login` - Sign in with credentials
 - `GET /api/v1/queue` - Activity queue
 - `POST /api/v1/queue` - Add to queue
+- `POST /api/v1/queue/{id}/first` - Start an item before all others that wait
+- `DELETE /api/v1/queue/finished` - Take finished items off the list
 - `GET /api/v1/series/search?query=QUERY` - Search catalog
 - `GET /api/v1/series/{id}/episodes` - Get episodes
 - `GET /api/v1/config` - Get configuration
@@ -169,10 +175,10 @@ The backend exposes a REST API at `http://localhost:8585/api/v1/`:
 ## Features
 
 - **Web interface**: Single-page app at `/` - search the catalog, browse episodes, manage activity, configure settings
-- **Sign-in**: Account login with automatic token refresh
+- **Sign-in**: Confirm a code on Crunchyroll's website, or use email and password; the session is renewed automatically
 - **Library**: Select episodes with multi-track support and concurrent processing with progress tracking
-- **Queue**: Add episodes to a queue, optional automatic processing, activity management
-- **History**: Track your catalog, Sonarr integration, refresh series data
+- **Queue**: Add episodes to a queue, optional automatic processing, filters, and a choice of what comes next
+- **History**: Track your catalog, Sonarr integration, refresh series data, filter by progress and dub language
 - **Calendar**: View upcoming release schedule
 - **Endpoints**: Configurable device endpoints (Android TV, Web, Console) with working defaults
 - **Languages**: Select audio and subtitle languages (default: Japanese audio, English subtitles)
@@ -180,7 +186,7 @@ The backend exposes a REST API at `http://localhost:8585/api/v1/`:
 - **Hardware acceleration**: Full-GPU ffmpeg (NVENC/CUDA, QSV, VAAPI/AMF, Vulkan) for your own encoding presets
 - **Themes**: Multiple selectable UI themes (Dark, Light, Cinematic, AMOLED, Nebula, Seerr) with a centralized design-token system
 - **Settings**: Full settings panel with library, queue, history, notifications, and appearance options
-- **Notifications**: Webhook support for completion/failure events
+- **Notifications**: Webhooks for finished and failed downloads, new releases, updates, and a sign-in that expired or works again
 
 ## Troubleshooting
 
@@ -189,7 +195,7 @@ The backend exposes a REST API at `http://localhost:8585/api/v1/`:
 - Default is `ja-JP` only - add more languages in Settings if needed
 
 ### Sign-in Issues
-- Delete `config/token.json` to force a fresh sign-in
+- Sign out under Account, or delete `config/token_*.json`, to force a fresh sign-in
 - Check that the stream endpoint "Use Default" is enabled
 
 ### Reset All Settings
@@ -217,14 +223,15 @@ proxy). Before exposing it more widely:
   at your LAN address to reach the API from your browser. State-changing API calls
   issued by other sites' pages are also refused outright (`403`); your own UI and any
   `CORS_ORIGINS` entries are unaffected.
-- **Brute-force limits.** `POST /api/v1/auth/login` allows 10 attempts per minute per
+- **Brute-force limits.** Signing in, also with a code, allows 10 attempts per minute per
   client address, and after 30 wrong API keys in a minute further wrong keys from that
   address are delayed and answered `429`. A correct key is never blocked.
 - **TLS.** The container serves plain HTTP. Terminate HTTPS at a reverse proxy
   (Caddy / nginx / Traefik) if it leaves your host.
-- **Credentials at rest.** Your account login and any Sonarr/proxy keys live in
-  `config/cruncharr.yaml` in plaintext (file mode `600`) — the same model as
-  Sonarr/Radarr. Protect the `/config` volume accordingly. The config API never
+- **Credentials at rest.** The session, any Sonarr/proxy keys, and an email address and
+  password given in the settings file or on the command line are kept in `/config` in
+  plaintext (file mode `600`) — the same model as Sonarr/Radarr. Protect the `/config`
+  volume accordingly. The config API never
   returns secrets (they read back as `[configured]`), and credentials are never
   written to logs.
 - **CORS.** Cross-origin API access defaults to `http://localhost:8585`; override
@@ -240,11 +247,10 @@ and validation commands.
 
 ## Credits
 
-This project is based on the original **Crunchy-Downloader** desktop application by [Crunchy-DL](https://github.com/Crunchy-DL/Crunchy-Downloader). All core logic and media processing is ported from the upstream source, as required by its license.
+This project began as a port of the **Crunchy-Downloader** desktop application by [Crunchy-DL](https://github.com/Crunchy-DL/Crunchy-Downloader). Since 2.0 the server, the web page and the command line are written anew in Rust; the helper program that loads the tracks of an episode still contains code from upstream.
 
 - **Upstream**: https://github.com/Crunchy-DL/Crunchy-Downloader
 - **Upstream License**: MIT License (Copyright (c) 2024 Crunchy DL)
-- **Port**: Dockerized web interface with REST API and headless backend
 
 ## License
 

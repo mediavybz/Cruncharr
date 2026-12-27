@@ -8,12 +8,13 @@ use super::overrides::open_for_show;
 use super::shows::{Rules, Show};
 use super::{
     add_all, add_missing, load_anew, match_episodes, match_shows, note, poll, refresh_show,
-    refresh_shows, remove_unavailable, sort_saved, Order,
+    refresh_shows, remove_unavailable, sort_saved, Filter, Order, Progress,
 };
 use crate::app::{use_app, App};
 use crate::browser::{self, confirm, run};
 use crate::dialogs::Dialog;
 use crate::icons::{self, icon, Symbol};
+use crate::languages::LANGUAGES;
 use crate::menu::{Action, Menu};
 use crate::widgets::{loading, title, Empty, IconButton, LoadFailure, Poster};
 
@@ -26,7 +27,7 @@ enum View {
 }
 
 // Kept for as long as the page is open.
-static FILTER: GlobalSignal<String> = Signal::global(String::new);
+static FILTER: GlobalSignal<Filter> = Signal::global(Filter::default);
 static VIEW: GlobalSignal<View> = Signal::global(|| View::Posters);
 static ORDER: GlobalSignal<Order> = Signal::global(|| Order::Saved);
 
@@ -44,7 +45,7 @@ pub fn HistoryPage() -> Element {
         let filter = FILTER.read();
         let shows = history.shows.iter().flatten();
         let mut shows: Vec<_> = shows
-            .filter(|show| show.has_text(&filter))
+            .filter(|show| filter.shows(show, &rules.read()))
             .cloned()
             .collect();
         ORDER.read().sort(&mut shows, &rules.read());
@@ -124,7 +125,7 @@ pub fn HistoryPage() -> Element {
             Empty {
                 symbol: icons::SEARCH,
                 title: "No matches found",
-                detail: "Try a different search term",
+                detail: "Try a different search term or filter",
             }
         },
         Some(_) if VIEW() == View::Posters => rsx! {
@@ -158,7 +159,8 @@ pub fn HistoryPage() -> Element {
     rsx! {
         {title("History", "Download history and tracked series")}
         div { class: "history-toolbar",
-            Filter {}
+            Search {}
+            Choices {}
             button {
                 class: "header-btn",
                 title: "Check Crunchyroll again for the series shown below",
@@ -207,9 +209,49 @@ fn view_button(view: View, symbol: Symbol, name: &str) -> Element {
     }
 }
 
+#[component]
+fn Choices() -> Element {
+    let app = use_app();
+    let offered = use_memo(move || {
+        let history = app.history.read();
+        let is_offered = |code: &str| {
+            history
+                .shows
+                .iter()
+                .flatten()
+                .any(|show| show.is_dubbed(code))
+        };
+        let offered = LANGUAGES.into_iter().filter(|(code, _)| is_offered(code));
+        offered.collect::<Vec<_>>()
+    });
+    let filter = FILTER.read();
+    rsx! {
+        select {
+            class: "form-select",
+            "aria-label": "Progress",
+            onchange: move |event| {
+                let chosen = Progress::ALL.into_iter().find(|(_, name)| *name == event.value());
+                FILTER.write().progress = chosen.map(|(progress, _)| progress).unwrap_or_default();
+            },
+            for (progress, name) in Progress::ALL {
+                option { value: name, selected: filter.progress == progress, "{name}" }
+            }
+        }
+        select {
+            class: "form-select",
+            "aria-label": "Dub language",
+            onchange: move |event| FILTER.write().dub = event.value(),
+            option { value: "", "Any dub" }
+            for (code, name) in offered() {
+                option { value: code, selected: filter.dub == code, "{name}" }
+            }
+        }
+    }
+}
+
 /// Filters the page, and lists the first matches to open them at once.
 #[component]
-fn Filter() -> Element {
+fn Search() -> Element {
     let app = use_app();
     let mut is_open = use_signal(|| false);
     browser::use_way_out(".history-filter", move || {
@@ -217,11 +259,11 @@ fn Filter() -> Element {
             is_open.set(false);
         }
     });
-    let filter = FILTER.read();
+    let text = &FILTER.read().text;
     let history = app.history.read();
     let shows = history.shows.iter().flatten();
     let found: Vec<_> = shows
-        .filter(|show| show.has_text(&filter))
+        .filter(|show| show.has_text(text))
         .take(SHOWN_IN_POPUP)
         .collect();
     rsx! {
@@ -233,14 +275,14 @@ fn Filter() -> Element {
                     id: "history-search-input",
                     placeholder: "Filter history...",
                     "aria-label": "Filter history",
-                    value: "{filter}",
+                    value: "{text}",
                     onfocus: move |_| is_open.set(true),
                     oninput: move |event| {
-                        *FILTER.write() = event.value();
+                        FILTER.write().text = event.value();
                         is_open.set(true);
                     },
                 }
-                if !filter.is_empty() && !is_open() {
+                if !text.is_empty() && !is_open() {
                     div { class: "search-active-dot" }
                 }
             }

@@ -183,6 +183,14 @@ impl Clients {
         }
     }
 
+    /// The TV app, even if the user chose another device. Only a TV can sign in with a code.
+    pub(super) fn tv(&self) -> DeviceClient {
+        match self.main.is_tv() {
+            true => self.main.clone(),
+            false => DeviceClient::android_tv(),
+        }
+    }
+
     /// Switches to newer versions of the apps if there are any.
     pub async fn update(&mut self, http: &Http) {
         tracing::info!("Looking for the current version of the Crunchyroll apps");

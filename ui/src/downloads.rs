@@ -343,6 +343,17 @@ fn Toolbar() -> Element {
                     " Retry failed"
                 }
                 button {
+                    class: "header-btn",
+                    title: "Take finished downloads off the list. Their files stay",
+                    disabled: !has(Stage::Done),
+                    onclick: move |_| {
+                        let path = "/api/v1/queue/finished".to_owned();
+                        run(remove(app, path, "Finished downloads cleared", "Clear failed"));
+                    },
+                    {icon(icons::CHECK)}
+                    " Clear finished"
+                }
+                button {
                     class: "header-btn danger",
                     title: "Remove every item from the queue",
                     onclick: move |_| {
@@ -392,6 +403,97 @@ fn PauseButton(is_paused: bool) -> Element {
     }
 }
 
+/// What the user wants to see of the queue. Kept for as long as the page is open.
+#[derive(Default)]
+struct Filter {
+    text: String,
+    group: Option<Group>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Group {
+    Active,
+    Waiting,
+    Finished,
+    Failed,
+}
+
+impl Group {
+    const ALL: [(Self, &'static str); 4] = [
+        (Self::Active, "Active"),
+        (Self::Waiting, "Waiting"),
+        (Self::Finished, "Finished"),
+        (Self::Failed, "Failed"),
+    ];
+
+    fn of(stage: Stage) -> Self {
+        match stage {
+            Stage::Downloading | Stage::Processing => Self::Active,
+            Stage::Queued | Stage::Paused => Self::Waiting,
+            Stage::Done => Self::Finished,
+            Stage::Error | Stage::Cancelled => Self::Failed,
+        }
+    }
+}
+
+impl Filter {
+    fn shows(&self, item: &Item) -> bool {
+        let wanted = self.text.trim().to_lowercase();
+        let texts = [&item.episode.title, &item.episode.series_title];
+        let is_in_group = self
+            .group
+            .is_none_or(|group| group == Group::of(item.download_progress.state));
+        is_in_group
+            && texts
+                .iter()
+                .any(|text| text.to_lowercase().contains(&wanted))
+    }
+}
+
+static FILTER: GlobalSignal<Filter> = Signal::global(Filter::default);
+
+/// A short queue is seen at a glance.
+const LONG_QUEUE: usize = 6;
+
+#[component]
+fn FilterBar(shown: usize, total: usize) -> Element {
+    let filter = FILTER.read();
+    let group = |group: Option<Group>, name: &'static str| {
+        let is_on = filter.group == group;
+        rsx! {
+            button {
+                class: if is_on { "season-tab active" } else { "season-tab" },
+                "aria-pressed": "{is_on}",
+                onclick: move |_| FILTER.write().group = group,
+                "{name}"
+            }
+        }
+    };
+    rsx! {
+        div { class: "queue-filter",
+            div { class: "search-field",
+                {icon(icons::SEARCH)}
+                input {
+                    r#type: "text",
+                    placeholder: "Filter queue...",
+                    "aria-label": "Filter queue",
+                    value: "{filter.text}",
+                    oninput: move |event| FILTER.write().text = event.value(),
+                }
+            }
+            div { class: "season-tabs", role: "group", "aria-label": "State",
+                {group(None, "All")}
+                for (one, name) in Group::ALL {
+                    {group(Some(one), name)}
+                }
+            }
+            if shown < total {
+                span { class: "hint", role: "status", "{shown} of {total} shown" }
+            }
+        }
+    }
+}
+
 #[component]
 fn Items() -> Element {
     let app = use_app();
@@ -408,15 +510,40 @@ fn Items() -> Element {
             }
         };
     }
+    let filter = FILTER.read();
+    let is_filtered = items.len() >= LONG_QUEUE;
+    let shown: Vec<_> = items
+        .iter()
+        .filter(|item| !is_filtered || filter.shows(item))
+        .collect();
+    let mut waiting = items
+        .iter()
+        .filter(|item| item.download_progress.state == Stage::Queued);
+    let next = waiting.next().map(|item| item.id.as_str());
     rsx! {
-        for item in items {
-            Row { key: "{item.id}", item: item.clone() }
+        if is_filtered {
+            FilterBar { shown: shown.len(), total: items.len() }
+        }
+        for item in shown.iter().copied() {
+            Row {
+                key: "{item.id}",
+                item: item.clone(),
+                may_be_next: item.download_progress.state == Stage::Queued
+                    && next != Some(item.id.as_str()),
+            }
+        }
+        if shown.is_empty() {
+            Empty {
+                symbol: icons::SEARCH,
+                title: "No matches found",
+                detail: "Nothing in the queue fits the filter",
+            }
         }
     }
 }
 
 #[component]
-fn Row(item: Item) -> Element {
+fn Row(item: Item, may_be_next: bool) -> Element {
     let app = use_app();
     let (episode, progress) = (&item.episode, &item.download_progress);
     let (is_done, is_error) = (
@@ -462,6 +589,9 @@ fn Row(item: Item) -> Element {
                         }
                     }
                     div { class: "download-actions",
+                        if may_be_next {
+                            NextButton { id: item.id.clone() }
+                        }
                         StateButton { id: item.id.clone(), stage: progress.state }
                         RemoveButtons {
                             id: item.id.clone(),
@@ -517,6 +647,20 @@ fn StateButton(id: String, stage: Stage) -> Element {
             symbol,
             title,
             onclick: move |_| run(change(app, address(&id, action), done, failed)),
+        }
+    }
+}
+
+#[component]
+fn NextButton(id: String) -> Element {
+    let app = use_app();
+    rsx! {
+        IconButton {
+            symbol: icons::ARROW_UP,
+            title: "Download next",
+            onclick: move |_| {
+                run(change(app, address(&id, "/first"), "Moved to the front", "Move failed"));
+            },
         }
     }
 }
@@ -586,6 +730,27 @@ mod tests {
         assert_eq!(action(Stage::Paused), Some("/resume"));
         assert_eq!(action(Stage::Error), Some("/retry"));
         assert_eq!(action(Stage::Done), None);
+    }
+
+    #[test]
+    fn the_filter_looks_at_titles_and_states() {
+        let item = |title: &str, state: &str| -> Item {
+            serde_json::from_value(json!({
+                "episode": {"title": title, "seriesTitle": "Bokurano"},
+                "downloadProgress": {"state": state},
+            }))
+            .unwrap()
+        };
+        let filter = |text: &str, group| Filter {
+            text: text.into(),
+            group,
+        };
+        assert!(filter("", None).shows(&item("Game", "Done")));
+        assert!(filter(" bokura", None).shows(&item("Game", "Done")));
+        assert!(!filter("secret", None).shows(&item("Game", "Done")));
+        let waiting = filter("", Some(Group::Waiting));
+        assert!(waiting.shows(&item("Game", "Queued")) && waiting.shows(&item("Game", "Paused")));
+        assert!(!waiting.shows(&item("Game", "Processing")));
     }
 
     #[test]

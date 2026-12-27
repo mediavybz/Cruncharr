@@ -3,6 +3,7 @@
 mod answers;
 mod catalog;
 mod clients;
+mod device_code;
 mod editions;
 mod extras;
 mod listing;
@@ -17,7 +18,7 @@ pub use catalog::{Catalog, TextLanguage};
 pub use clients::DeviceClient;
 pub use listing::{select, Episodes, Listing, Selection};
 pub use search::id_from_link;
-pub use session::{Account, Profile, Session};
+pub use session::{Account, CodeSignIn, CodeState, Profile, Session};
 
 use crate::http::outside;
 

@@ -1,13 +1,14 @@
 //! What can be done from the command line, without the web page.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::{json, Value};
 
 use crate::catalog::{Episode, Series};
 use crate::config::{self, ConfigStore, UpdateError};
-use crate::crunchyroll::{id_from_link, Catalog};
+use crate::crunchyroll::{id_from_link, Catalog, CodeSignIn, CodeState};
 use crate::downloads::{Downloader, Failed, Finished, News, Report};
 use crate::http::Failure;
 use crate::parts::Parts;
@@ -29,10 +30,11 @@ pub enum Command {
     Serve,
     /// Sign in to Crunchyroll and save the sign-in
     Login {
+        /// Without it, Crunchyroll gives a code to confirm on its website
         #[arg(long)]
-        email: String,
+        email: Option<String>,
         /// Asked for if it is left out
-        #[arg(long)]
+        #[arg(long, requires = "email")]
         password: Option<String>,
     },
     /// Sign out and forget the saved email address and password
@@ -115,7 +117,11 @@ pub async fn run(command: Command) -> Result<(), String> {
             println!("{name} was changed");
             Ok(())
         }
-        Command::Login { email, password } => sign_in(&email, password).await,
+        Command::Login {
+            email: Some(email),
+            password,
+        } => sign_in(&email, password).await,
+        Command::Login { .. } => sign_in_with_code().await,
         Command::Logout => sign_out().await,
         Command::Search { query, output } => {
             let found = open()?.1.catalog.search(&query).await.map_err(text)?;
@@ -192,6 +198,25 @@ async fn sign_in(email: &str, password: Option<String>) -> Result<(), String> {
     let signed_in = parts.session.sign_in(email, &password).await;
     signed_in.map_err(|error| format!("Login failed: {error}"))?;
     save_account(&config, email, &password)?;
+    println!("Login successful");
+    Ok(())
+}
+
+async fn sign_in_with_code() -> Result<(), String> {
+    let (_, parts) = open()?;
+    let CodeSignIn { code, address, .. } = parts.session.sign_in_with_code().await?;
+    println!("Open {address} and enter this code: {code}");
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        match parts.session.code_sign_in() {
+            Some(last) if last.state == CodeState::Waiting => {}
+            Some(CodeSignIn {
+                error: Some(reason),
+                ..
+            }) => return Err(format!("Login failed: {reason}")),
+            _ => break,
+        }
+    }
     println!("Login successful");
     Ok(())
 }
@@ -341,6 +366,7 @@ mod tests {
         ));
         assert!(!is_server("cruncharr config set LogMode true"));
         assert!(read("cruncharr nonsense").is_err());
-        assert!(read("cruncharr login").is_err());
+        assert!(!is_server("cruncharr login"));
+        assert!(read("cruncharr login --password x").is_err());
     }
 }

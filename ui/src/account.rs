@@ -6,10 +6,11 @@ use serde_json::json;
 
 use crate::app::{use_app, App};
 use crate::browser::{self, run};
+use crate::dates::{self, Form};
 use crate::dialogs::{Dialog, Frame};
 use crate::http;
 use crate::icons::{self, icon};
-use crate::widgets::{title, Artwork, IconButton};
+use crate::widgets::{loading, title, Artwork, IconButton};
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -212,8 +213,121 @@ async fn sign_out(app: App) {
     load(app).await;
 }
 
+/// A sign-in that the user confirms on Crunchyroll's website.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct CodeSignIn {
+    code: String,
+    address: String,
+    expires: String,
+    state: CodeState,
+    error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+enum CodeState {
+    #[default]
+    Waiting,
+    Done,
+    Failed,
+}
+
+const BETWEEN_LOOKS: u32 = 2_000;
+
 #[component]
 pub fn SignIn() -> Element {
+    let mut has_password = use_signal(|| false);
+    match has_password() {
+        true => rsx! { PasswordSignIn { onother: move |()| has_password.set(false) } },
+        false => rsx! { WebsiteSignIn { onother: move |()| has_password.set(true) } },
+    }
+}
+
+/// Gets a code from the server and waits until it was confirmed.
+async fn confirmed(mut shown: Signal<Option<CodeSignIn>>) -> Result<(), String> {
+    let answer = http::act("/api/v1/auth/code").await;
+    let answer = answer.map_err(|failure| failure.to_string())?;
+    let started: CodeSignIn = serde_json::from_value(answer).map_err(|error| error.to_string())?;
+    let code = started.code.clone();
+    shown.set(Some(started));
+    loop {
+        browser::pause(BETWEEN_LOOKS).await;
+        // Without an answer, the next one may come.
+        let Ok(now) = http::get::<CodeSignIn>("/api/v1/auth/code/state").await else {
+            continue;
+        };
+        if now.code != code {
+            return Err("Another code was asked for in the meantime.".into());
+        }
+        match now.state {
+            CodeState::Waiting => {}
+            CodeState::Done => return Ok(()),
+            CodeState::Failed => return Err(now.error.unwrap_or_default()),
+        }
+    }
+}
+
+#[component]
+fn WebsiteSignIn(onother: EventHandler<()>) -> Element {
+    let app = use_app();
+    let mut code = use_signal(|| None::<CodeSignIn>);
+    let mut problem = use_signal(String::new);
+    // Ends with the dialog. The server goes on waiting, so the code still works then.
+    let mut start = move || {
+        code.set(None);
+        problem.set(String::new());
+        spawn(async move {
+            match confirmed(code).await {
+                Ok(()) => {
+                    app.succeed("Logged in successfully");
+                    run(choose_profile(app));
+                    app.close_dialog();
+                }
+                Err(reason) => problem.set(reason),
+            }
+        });
+    };
+    use_hook(start);
+    let footer = rsx! {
+        button { class: "header-btn", onclick: move |_| onother.call(()), "Use email and password" }
+        button { class: "header-btn", onclick: move |_| app.close_dialog(), "Cancel" }
+    };
+    let shown = code.read();
+    rsx! {
+        Frame { title: "Log in to Crunchyroll", footer,
+            if !problem.read().is_empty() {
+                div { class: "login-code",
+                    div { class: "text-error", role: "alert", "{problem}" }
+                    button { class: "header-btn primary", onclick: move |_| start(), "Get a new code" }
+                }
+            } else if let Some(shown) = &*shown {
+                div { class: "login-code",
+                    div { "Enter this code on Crunchyroll's website:" }
+                    div { class: "login-code-value", "{shown.code}" }
+                    a {
+                        class: "header-btn primary",
+                        href: "{shown.address}",
+                        target: "_blank",
+                        rel: "noopener noreferrer",
+                        "Open Crunchyroll"
+                    }
+                    div { class: "hint", role: "status",
+                        "Waiting for you to confirm it there"
+                        if let Some(end) = dates::moment(&shown.expires) {
+                            ", until {dates::written(end, Form::Time)}"
+                        }
+                        ". Cruncharr never sees your password."
+                    }
+                }
+            } else {
+                {loading("Getting a code...")}
+            }
+        }
+    }
+}
+
+#[component]
+fn PasswordSignIn(onother: EventHandler<()>) -> Element {
     let app = use_app();
     let mut email = use_signal(String::new);
     let mut password = use_signal(String::new);
@@ -260,6 +374,12 @@ pub fn SignIn() -> Element {
     };
     let shown = *is_readable.read();
     let footer = rsx! {
+        button {
+            class: "header-btn",
+            disabled: *is_busy.read(),
+            onclick: move |_| onother.call(()),
+            "Use a code"
+        }
         button { class: "header-btn", onclick: move |_| app.close_dialog(), "Cancel" }
         button {
             class: "header-btn primary",

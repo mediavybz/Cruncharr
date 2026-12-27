@@ -273,6 +273,37 @@ async fn episodes_start_in_the_order_they_were_added() {
 }
 
 #[tokio::test]
+async fn an_episode_can_be_put_before_the_others_that_wait() {
+    let setup = Setup::new(|config| config.download.simultaneous_downloads = 1);
+    let queue = setup.start();
+    let added: Vec<_> = ["E1", "E2", "E3", "E4"]
+        .map(|name| queue.add(episode(name)).item.id)
+        .into();
+    eventually("E1 starts", || setup.downloads.has_started("E1")).await;
+    assert!(queue.put_first(&added[3]));
+    assert_eq!(ids(&queue), ["E1", "E4", "E2", "E3"]);
+    assert!(queue.put_first(&added[2]));
+    assert_eq!(ids(&queue), ["E1", "E3", "E4", "E2"]);
+    assert!(!queue.put_first("unknown"));
+    assert_eq!(ids(&setup.open()), ["E1", "E3", "E4", "E2"], "it is saved");
+    setup.downloads.finish("E1");
+    eventually("E3 starts", || setup.downloads.has_started("E3")).await;
+}
+
+#[tokio::test]
+async fn finished_downloads_can_be_taken_off_the_list() {
+    let setup = Setup::new(|config| config.queue.auto_download = false);
+    let queue = setup.open();
+    queue.replace(vec![
+        with_state("1", "E1", State::Done),
+        with_state("2", "E2", State::Error),
+        with_state("3", "E3", State::Queued),
+    ]);
+    queue.clear_finished();
+    assert_eq!(ids(&queue), ["E2", "E3"]);
+}
+
+#[tokio::test]
 async fn an_episode_is_in_the_queue_only_once() {
     let setup = Setup::new(|config| config.queue.auto_download = false);
     let queue = setup.open();

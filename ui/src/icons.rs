@@ -20,6 +20,7 @@ pub fn icon(symbol: Symbol) -> Element {
 pub const ALERT: Symbol = Symbol(
     r#"<path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>"#,
 );
+pub const ARROW_UP: Symbol = Symbol(r#"<path d="M12 19V5M5 12l7-7 7 7"/>"#);
 pub const CALENDAR: Symbol =
     Symbol(r#"<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>"#);
 pub const CHECK: Symbol = Symbol(r#"<path d="M20 6 9 17l-5-5"/>"#);

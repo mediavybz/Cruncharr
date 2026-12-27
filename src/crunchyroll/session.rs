@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Local, TimeDelta};
+use chrono::{DateTime, Local, TimeDelta, Utc};
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -17,8 +17,9 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use super::clients::{Clients, DeviceClient};
-use super::login::{self, is_retired, refresh_cookie, request_grant, Grant};
-use super::{address, API};
+use super::device_code::{self, DeviceCode};
+use super::login::{self, is_retired, refresh_cookie, request_grant, Grant, SignedIn};
+use super::{address, API, SITE};
 use crate::config::{Config, ConfigStore};
 use crate::http::{Failure, Http};
 use crate::notifications::Notifier;
@@ -43,6 +44,29 @@ pub struct Session {
     /// Held while signing in or renewing.
     renewing: Mutex<Attempts>,
     visitor: Mutex<Option<Visitor>>,
+    /// The last code that was asked for.
+    code: std::sync::Mutex<Option<CodeSignIn>>,
+}
+
+/// A sign-in that the user confirms on Crunchyroll's website.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeSignIn {
+    pub code: String,
+    /// Where to enter it.
+    pub address: String,
+    pub expires: DateTime<Utc>,
+    pub state: CodeState,
+    /// Why it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub enum CodeState {
+    Waiting,
+    Done,
+    Failed,
 }
 
 struct State {
@@ -215,6 +239,7 @@ impl Session {
             state: RwLock::new(state),
             renewing: Mutex::default(),
             visitor: Mutex::default(),
+            code: Default::default(),
         }
     }
 
@@ -447,17 +472,87 @@ impl Session {
         tracing::info!("Signing in to Crunchyroll");
         let mut clients = self.state.read().unwrap().clients.clone();
         let result = login::sign_in(&self.http, &mut clients, email, password).await;
-        let usual = clients.main.clone();
         self.state.write().unwrap().clients = clients;
-        let signed_in = result?;
+        self.use_sign_in(result?, &mut attempts).await;
+        Ok(())
+    }
+
+    async fn use_sign_in(&self, signed_in: SignedIn, attempts: &mut Attempts) {
         attempts.succeeded();
+        let usual = self.state.read().unwrap().clients.main.clone();
         let client = Some(signed_in.client).filter(|client| *client != usual);
         self.keep(Token::new(signed_in.grant, signed_in.device_id, client));
         // It may be another account.
         self.state.write().unwrap().premium = None;
         self.load_profiles().await;
         self.notifier.login_works().await;
-        Ok(())
+    }
+
+    /// Asks for a code and waits in the background until the user has confirmed it. The page may
+    /// be closed in the meantime, such as on a phone.
+    pub async fn sign_in_with_code(self: &Arc<Self>) -> Result<CodeSignIn, String> {
+        let mut clients = self.state.read().unwrap().clients.clone();
+        let code = device_code::request(&self.http, &mut clients).await;
+        self.state.write().unwrap().clients = clients;
+        let code = code.map_err(|failure| format!("Crunchyroll gave no code: {failure}"))?;
+        let sign_in = CodeSignIn {
+            code: code.code.clone(),
+            address: format!("https://{SITE}/activate"),
+            expires: Utc::now() + code.lasts,
+            state: CodeState::Waiting,
+            error: None,
+        };
+        *self.code.lock().unwrap() = Some(sign_in.clone());
+        let session = self.clone();
+        tokio::spawn(async move { session.wait_for(code).await });
+        Ok(sign_in)
+    }
+
+    pub fn code_sign_in(&self) -> Option<CodeSignIn> {
+        self.code.lock().unwrap().clone()
+    }
+
+    async fn wait_for(&self, code: DeviceCode) {
+        let end = Instant::now() + code.lasts;
+        let result = loop {
+            tokio::time::sleep(code.between_questions).await;
+            // Somebody asked for another code.
+            if self
+                .code_sign_in()
+                .is_none_or(|last| last.code != code.code)
+            {
+                return;
+            }
+            if Instant::now() >= end {
+                break Err("The code has expired. Get a new one.".to_owned());
+            }
+            match code.redeem(&self.http).await {
+                Ok(Some(signed_in)) => break Ok(signed_in),
+                Ok(None) => {}
+                Err(failure) if !failure.is_temporary() => {
+                    tracing::warn!("The sign-in code was refused: {failure}: {}", failure.body);
+                    break Err("Crunchyroll no longer accepts this code. Get a new one.".into());
+                }
+                Err(failure) => tracing::warn!("Crunchyroll did not answer: {failure}"),
+            }
+        };
+        let error = match result {
+            Ok(signed_in) => {
+                let mut attempts = self.renewing.lock().await;
+                self.use_sign_in(signed_in, &mut attempts).await;
+                tracing::info!("Signed in to Crunchyroll with a code");
+                None
+            }
+            Err(reason) => Some(reason),
+        };
+        let mut last = self.code.lock().unwrap();
+        if let Some(last) = last.as_mut().filter(|last| last.code == code.code) {
+            last.state = match error {
+                None => CodeState::Done,
+                Some(_) => CodeState::Failed,
+            };
+            last.error = error;
+        }
     }
 
     pub async fn sign_out(&self) {

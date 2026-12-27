@@ -382,6 +382,17 @@ impl Show {
         format::joined(&[&count, &sonarr], " · ")
     }
 
+    /// Whether an episode is offered in the language.
+    pub fn is_dubbed(&self, language: &str) -> bool {
+        let dubs = self.episodes().flat_map(|one| &one.available_dubs);
+        dubs.map(|dub| dub.strip_suffix('*').unwrap_or(dub))
+            .any(|dub| dub == language)
+    }
+
+    pub fn is_complete(&self, rules: &Rules) -> bool {
+        self.total() > 0 && self.there(rules) >= self.total()
+    }
+
     pub fn has_text(&self, wanted: &str) -> bool {
         let wanted = wanted.to_lowercase();
         let texts = [&self.title, &self.description, &self.sonarr_slug_title];

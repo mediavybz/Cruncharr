@@ -9,7 +9,7 @@ use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::Stream;
 use serde::Deserialize;
@@ -37,8 +37,9 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/queue/pause", post(pause_all))
         .route("/api/v1/queue/resume", post(resume_all))
         .route("/api/v1/queue/retry-failed", post(retry_failed))
+        .route("/api/v1/queue/finished", delete(clear_finished))
         .route("/api/v1/queue/replace", post(replace))
-        .route("/api/v1/queue/{id}", axum::routing::delete(remove))
+        .route("/api/v1/queue/{id}", delete(remove))
         .route(
             "/api/v1/queue/{id}/file",
             get(send_file).delete(delete_file),
@@ -47,6 +48,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/queue/{id}/pause", post(pause))
         .route("/api/v1/queue/{id}/resume", post(resume))
         .route("/api/v1/queue/{id}/start", post(start))
+        .route("/api/v1/queue/{id}/first", post(put_first))
 }
 
 type Answer = Result<Json<Value>, ApiError>;
@@ -223,6 +225,11 @@ async fn clear(State(state): State<AppState>) -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
+async fn clear_finished(State(state): State<AppState>) -> StatusCode {
+    state.queue.clear_finished();
+    StatusCode::NO_CONTENT
+}
+
 async fn replace(State(state): State<AppState>, Body(items): Body<Vec<Item>>) -> Json<Value> {
     let count = items.len();
     state.queue.replace(items);
@@ -279,6 +286,10 @@ async fn resume(State(state): State<AppState>, Path(id): Path<String>) -> Answer
 
 async fn start(State(state): State<AppState>, Path(id): Path<String>) -> Answer {
     done(state.queue.start(&id), "Started item", id)
+}
+
+async fn put_first(State(state): State<AppState>, Path(id): Path<String>) -> Answer {
+    done(state.queue.put_first(&id), "Item starts next", id)
 }
 
 /// Sends a finished file to the browser, for users who view the page on another computer.

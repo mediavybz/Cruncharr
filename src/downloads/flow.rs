@@ -64,12 +64,10 @@ impl Downloads {
         }
         report.doing(0.0, "Authenticating...");
         self.check_account().await?;
-        if choice::needs_details(&episode, &settings.download) {
-            report.doing(10.0, "Fetching episode info...");
-            self.load_details(&mut episode, &settings.download).await?;
-            if let Some(path) = self.existing(&mut episode, &settings, report).await? {
-                return Ok(old(episode, Some(path)));
-            }
+        report.doing(10.0, "Fetching episode info...");
+        self.load_details(&mut episode, &settings.download).await?;
+        if let Some(path) = self.existing(&mut episode, &settings, report).await? {
+            return Ok(old(episode, Some(path)));
         }
         if is_for_sonarr(&episode, &settings) {
             report.doing(10.0, "Registering series with Sonarr...");
@@ -157,7 +155,7 @@ impl Downloads {
     ) -> Result<(), Failed> {
         match self.catalog.episode(&episode.id, None).await {
             Ok(found) => choice::take_details(episode, found, settings),
-            Err(failure) if episode.is_music_video => {
+            Err(failure) if episode.is_music_video || !choice::needs_details(episode, settings) => {
                 tracing::info!("No details about {}: {failure}", episode.id);
             }
             // Without them, the file could get the wrong language or name.

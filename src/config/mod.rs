@@ -6,6 +6,7 @@ mod paths;
 mod sections;
 mod text;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,11 +21,25 @@ pub(crate) use text::Node;
 
 use crate::files;
 
-/// Where the settings live: `CRUNCHYROLL_CONFIG_PATH`, or `/config/cruncharr.yaml`.
+/// Where the settings live: `CRUNCHYROLL_CONFIG_PATH`, or `cruncharr.yaml` in the folder
+/// `CRUNCHYROLL_CONFIG_DIR`, which is `/config` if it is not set.
 pub fn default_path() -> PathBuf {
-    std::env::var_os("CRUNCHYROLL_CONFIG_PATH")
-        .filter(|path| !path.is_empty())
-        .map_or_else(|| "/config/cruncharr.yaml".into(), PathBuf::from)
+    path_from(|name| std::env::var_os(name))
+}
+
+fn path_from(variable: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    let given = |name: &str| variable(name).filter(|path| !path.is_empty());
+    if let Some(path) = given("CRUNCHYROLL_CONFIG_PATH") {
+        return path.into();
+    }
+    let folder = PathBuf::from(given("CRUNCHYROLL_CONFIG_DIR").unwrap_or("/config".into()));
+    // The C# app also took these names.
+    let others = ["cruncharr.yml", "cruncharr.json"].map(|name| folder.join(name));
+    let usual = folder.join("cruncharr.yaml");
+    match others.into_iter().find(|other| other.is_file()) {
+        Some(other) if !usual.is_file() => other,
+        _ => usual,
+    }
 }
 
 /// The settings in use and the file behind them. Readers take a snapshot, so a save never

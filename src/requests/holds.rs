@@ -68,6 +68,12 @@ impl Holds {
         }
     }
 
+    /// Whether Sonarr looks after all episodes itself again.
+    pub async fn is_empty(&self) -> bool {
+        let state = self.state.lock().await;
+        state.holds.as_ref().is_none_or(Vec::is_empty)
+    }
+
     /// Holds the episodes that are queued now, and releases those that are done.
     pub async fn update(
         &self,

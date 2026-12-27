@@ -132,7 +132,7 @@ pub fn further_dubs(episode: &Episode, settings: &Download) -> Vec<String> {
     dubs
 }
 
-/// Whether Crunchyroll has to be asked about the episode before it can be downloaded.
+/// Whether the episode cannot be downloaded without the details that Crunchyroll has.
 pub fn needs_details(episode: &Episode, settings: &Download) -> bool {
     let is_missing = |text: &str| text.trim().is_empty();
     let needs_subtitles =
@@ -153,9 +153,11 @@ fn needs_versions(episode: &Episode, settings: &Download) -> bool {
         || !chosen(&episode.selected_dubs).is_empty()
 }
 
-/// Completes an episode with what Crunchyroll says about it.
+/// Completes an episode with what Crunchyroll says about it, which also corrects old ids of its
+/// versions.
 pub fn take_details(episode: &mut Episode, found: Episode, settings: &Download) {
-    if needs_versions(episode, settings) {
+    let has_versions = found.versions.as_ref().is_some_and(|v| !v.is_empty());
+    if has_versions || needs_versions(episode, settings) {
         episode.versions = found.versions;
         episode.audio_locale = found.audio_locale;
     }
@@ -404,6 +406,23 @@ mod tests {
         assert_eq!(queued.cover_art_url.as_deref(), Some("cover"));
         assert_eq!(queued.subtitle_locales, list(&["en-US", "es-419"]));
         assert_eq!(queued.versions.unwrap()[0].audio_locale, "de-DE");
+    }
+
+    #[test]
+    fn known_versions_are_corrected_but_never_lost() {
+        let settings = Download::default();
+        let mut known = episode(&[]);
+        let mut found = episode(&[]);
+        found.versions.as_mut().unwrap()[0].guid = "current".into();
+        take_details(&mut known, found, &settings);
+        assert_eq!(known.versions.as_ref().unwrap()[0].guid, "current");
+
+        let unknown = Episode {
+            versions: Some(Vec::new()),
+            ..episode(&[])
+        };
+        take_details(&mut known, unknown, &settings);
+        assert_eq!(known.versions.unwrap()[0].guid, "current");
     }
 
     #[test]

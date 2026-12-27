@@ -34,6 +34,7 @@ pub struct Queue {
     changed: watch::Sender<()>,
     /// Something may be able to start now.
     look_again: Notify,
+    finished: Notify,
 }
 
 #[derive(Default)]
@@ -144,6 +145,7 @@ impl Queue {
             }),
             changed: watch::Sender::new(()),
             look_again: Notify::new(),
+            finished: Notify::new(),
         }
     }
 
@@ -160,6 +162,11 @@ impl Queue {
 
     pub fn changes(&self) -> watch::Receiver<()> {
         self.changed.subscribe()
+    }
+
+    /// Waits until the last download has ended.
+    pub async fn finished(&self) {
+        self.finished.notified().await;
     }
 
     pub fn view(&self) -> View {
@@ -533,6 +540,7 @@ impl Queue {
         self.notify(result, failed_episode).await;
         if is_finished {
             self.notifier.queue_finished().await;
+            self.finished.notify_one();
         }
     }
 

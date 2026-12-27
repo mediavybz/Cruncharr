@@ -41,6 +41,31 @@ fn an_unreadable_file_is_reported_and_never_overwritten() {
 }
 
 #[test]
+fn the_settings_are_found_where_the_container_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = |variables: &[(&str, &std::path::Path)]| {
+        path_from(|name| {
+            let mut given = variables.iter();
+            let (_, value) = given.find(|(other, _)| *other == name)?;
+            Some(value.as_os_str().to_owned())
+        })
+    };
+    let usual = std::path::Path::new("/config/cruncharr.yaml");
+    assert_eq!(path(&[]), usual);
+    assert_eq!(path(&[("CRUNCHYROLL_CONFIG_PATH", "".as_ref())]), usual);
+
+    let folder = ("CRUNCHYROLL_CONFIG_DIR", dir.path());
+    assert_eq!(path(&[folder]), dir.path().join("cruncharr.yaml"));
+    std::fs::write(dir.path().join("cruncharr.json"), "{}").unwrap();
+    assert_eq!(path(&[folder]), dir.path().join("cruncharr.json"));
+    std::fs::write(dir.path().join("cruncharr.yaml"), "").unwrap();
+    assert_eq!(path(&[folder]), dir.path().join("cruncharr.yaml"));
+
+    let file = std::path::Path::new("/elsewhere/own.yaml");
+    assert_eq!(path(&[folder, ("CRUNCHYROLL_CONFIG_PATH", file)]), file);
+}
+
+#[test]
 fn a_missing_file_is_a_fresh_install_and_empty_sections_keep_defaults() {
     let dir = tempfile::tempdir().unwrap();
     let fresh = ConfigStore::open(dir.path().join("cruncharr.yaml"));

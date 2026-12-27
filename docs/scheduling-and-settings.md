@@ -46,6 +46,9 @@ subscription does not enable the bulk operation.
   language lists without adding defaults.
 - Both processing-limit controls update the same queue limit. Auto Download wakes
   the queue immediately; queue-path changes persist subsequent snapshots there.
+- **Stop When the Queue Is Finished** ends Cruncharr once, after the last download and
+  after Sonarr has imported the files (it waits up to 15 minutes for that), and switches
+  itself off. A container with a restart policy such as `unless-stopped` starts again.
 - Proxy, FlareSolverr, stream endpoint, token location, and log-mode changes apply
   without restarting. Webhook tests use the configured method, headers and body.
 - History enable/disable also controls completed-download recording. Background

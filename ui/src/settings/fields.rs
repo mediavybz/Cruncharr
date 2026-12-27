@@ -644,6 +644,12 @@ pub const QUEUE: &[Section] = &[Section {
             1.0,
         ),
         text("Queue File Path", "", "queue.queueFilePath"),
+        switch(
+            "Stop When the Queue Is Finished",
+            "Ends Cruncharr once after the last download, when Sonarr has the files. It then has \
+             to be started again by hand, unless its container restarts on its own.",
+            "queue.shutdownWhenQueueEmpty",
+        ),
     ],
 }];
 

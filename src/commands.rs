@@ -27,7 +27,11 @@ pub struct Arguments {
 pub enum Command {
     /// Start the web server, which also works through the queue
     #[command(alias = "daemon")]
-    Serve,
+    Serve {
+        /// Containers made for the C# app may still give it. The queue no longer has to wait.
+        #[arg(long, short, hide = true)]
+        interval: Option<u32>,
+    },
     /// Sign in to Crunchyroll and save the sign-in
     Login {
         /// Without it, Crunchyroll gives a code to confirm on its website
@@ -101,13 +105,13 @@ impl Arguments {
     /// Nothing if the server is to be started.
     pub fn command(self) -> Option<Command> {
         self.command
-            .filter(|command| !matches!(command, Command::Serve))
+            .filter(|command| !matches!(command, Command::Serve { .. }))
     }
 }
 
 pub async fn run(command: Command) -> Result<(), String> {
     match command {
-        Command::Serve => Err("The server is not started this way.".into()),
+        Command::Serve { .. } => Err("The server is not started this way.".into()),
         Command::Config(Setting::Get { name }) => {
             println!("{}", config::read_setting(&config::default_path(), &name)?);
             Ok(())
@@ -357,7 +361,7 @@ mod tests {
         let read = |line: &str| Arguments::try_parse_from(line.split(' '));
         let is_server = |line: &str| read(line).unwrap().command().is_none();
         assert!(is_server("cruncharr") && is_server("cruncharr serve"));
-        assert!(is_server("cruncharr daemon"));
+        assert!(is_server("cruncharr daemon --interval 300"));
         assert!(!is_server(
             "cruncharr download GEPISODE --quiet --output /media"
         ));

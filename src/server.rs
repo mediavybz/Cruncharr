@@ -25,6 +25,9 @@ use crate::updates::CURRENT_VERSION;
 /// How long requests may take once the app was told to stop.
 const LAST_ANSWERS: Duration = Duration::from_secs(3);
 const BETWEEN_ROUNDS: Duration = Duration::from_secs(10);
+/// How long Sonarr may take to import the last files before the app stops on its own. Held
+/// episodes are only released after ten minutes.
+const LAST_IMPORTS: Duration = Duration::from_secs(15 * 60);
 
 pub async fn run(logs: LogStore) -> Result<(), Box<dyn Error>> {
     let config = Arc::new(ConfigStore::open(config::default_path()));
@@ -62,9 +65,15 @@ pub async fn run(logs: LogStore) -> Result<(), Box<dyn Error>> {
         tokio::spawn(queue.run());
         scheduler.keep_up().await;
     });
-    tokio::spawn(keep_sonarr_informed(state.clone()));
+    let holds = Arc::new(Holds::new(
+        state.config.clone(),
+        state.sonarr.clone(),
+        state.history.clone(),
+    ));
+    tokio::spawn(keep_sonarr_informed(state.clone(), holds.clone()));
 
     let session = state.session.clone();
+    let last_download = last_download(state.clone(), holds);
     let app = api::router(state, guards);
     let listener = tokio::net::TcpListener::bind(listen_address()?).await?;
     tracing::info!(
@@ -78,7 +87,11 @@ pub async fn run(logs: LogStore) -> Result<(), Box<dyn Error>> {
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
     .with_graceful_shutdown(async move {
-        stop_requested().await;
+        tokio::select! {
+            () = stop_requested() => {}
+            () = last_download => {}
+        }
+        tracing::info!("Stopping");
         let _ = stopping.send(());
     });
     tokio::select! {
@@ -159,15 +172,10 @@ pub fn assemble(config: Arc<ConfigStore>, logs: LogStore) -> Result<AppState, Bo
 }
 
 /// Keeps Sonarr from fetching what is downloaded here, and hands over what is finished.
-async fn keep_sonarr_informed(state: AppState) {
+async fn keep_sonarr_informed(state: AppState, holds: Arc<Holds>) {
     let AppState {
         queue, requests, ..
     } = &state;
-    let holds = Holds::new(
-        state.config.clone(),
-        state.sonarr.clone(),
-        state.history.clone(),
-    );
     let mut rounds = tokio::time::interval(BETWEEN_ROUNDS);
     rounds.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
@@ -182,6 +190,47 @@ async fn keep_sonarr_informed(state: AppState) {
         if let Err(error) = requests.synchronize().await {
             tracing::warn!("Sonarr requests will be tried again: {error}");
         }
+    }
+}
+
+/// Waits until the queue is finished while it is set that the app stops then. That holds for one
+/// queue only, so that the next start is an ordinary one.
+async fn last_download(state: AppState, holds: Arc<Holds>) {
+    let AppState {
+        config,
+        queue,
+        requests,
+        ..
+    } = &state;
+    let has_to_stop =
+        || config.get().queue.shutdown_when_queue_empty && queue.expected().is_empty();
+    loop {
+        queue.finished().await;
+        if !has_to_stop() {
+            continue;
+        }
+        tracing::info!("The queue is finished. Cruncharr stops once Sonarr has the files");
+        let imported = async {
+            while !requests.importing().await.is_ok_and(|left| left.is_empty())
+                || !holds.is_empty().await
+            {
+                tokio::time::sleep(BETWEEN_ROUNDS).await;
+            }
+        };
+        if tokio::time::timeout(LAST_IMPORTS, imported).await.is_err() {
+            tracing::warn!("Sonarr does not have all files yet. It gets them after the next start");
+        }
+        // Something may have been added in the meantime.
+        if has_to_stop() {
+            break;
+        }
+    }
+    let saved = config.update(|config| {
+        config.queue.shutdown_when_queue_empty = false;
+        Ok(())
+    });
+    if let Err(error) = saved {
+        tracing::warn!("Cruncharr will also stop after the next queue: {error:?}");
     }
 }
 
@@ -240,5 +289,56 @@ async fn stop_requested() {
     }
     #[cfg(not(unix))]
     interrupted.await;
-    tracing::info!("Stopping");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::catalog::Episode;
+    use crate::test_support::crunchyroll::FakeCrunchyroll;
+    use crate::test_support::sonarr::FakeSonarr;
+    use crate::test_support::StandIn;
+
+    #[tokio::test]
+    async fn the_app_stops_after_the_last_download_only_if_that_is_set() {
+        let service = StandIn::with(&FakeCrunchyroll::new(Vec::new()), &FakeSonarr::default());
+        let stops = |stops: bool| {
+            let changed = service.config.update(|config| {
+                config.queue.auto_download = true;
+                config.queue.shutdown_when_queue_empty = stops;
+                Ok(())
+            });
+            changed.unwrap();
+        };
+        stops(false);
+        let state = assemble(service.config.clone(), LogStore::default()).unwrap();
+        let holds = Holds::new(
+            state.config.clone(),
+            state.sonarr.clone(),
+            state.history.clone(),
+        );
+        // Nobody is signed in, so every download ends at once.
+        let download = |id: &str| {
+            state.queue.add(Episode {
+                id: id.into(),
+                ..Episode::default()
+            })
+        };
+        tokio::spawn(state.queue.clone().run());
+        let mut stopped = std::pin::pin!(last_download(state.clone(), Arc::new(holds)));
+
+        download("E1");
+        let soon = Duration::from_millis(300);
+        let result = tokio::time::timeout(soon, &mut stopped).await;
+        assert!(result.is_err(), "stopped although that is not set");
+        assert!(state.queue.expected().is_empty());
+
+        stops(true);
+        download("E2");
+        let long = Duration::from_secs(20);
+        let result = tokio::time::timeout(long, &mut stopped).await;
+        result.expect("the queue is finished");
+        // The next start is an ordinary one.
+        assert!(!service.config.get().queue.shutdown_when_queue_empty);
+    }
 }

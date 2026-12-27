@@ -618,6 +618,29 @@ async fn tracks_that_nobody_can_watch_do_not_become_a_file() {
 }
 
 #[tokio::test]
+async fn an_episode_is_downloaded_with_what_is_known_if_there_are_no_newer_details() {
+    let fixture = fixture(|_| {});
+    let known = Episode {
+        series_id: Some("SHOW".into()),
+        subtitle_locales: vec!["en-US".into()],
+        versions: Some(vec![EpisodeVersion {
+            guid: "E1".into(),
+            audio_locale: "ja-JP".into(),
+            original: true,
+            ..EpisodeVersion::default()
+        }]),
+        ..queued("E1")
+    };
+    fixture.crunchyroll.shows().broken = vec!["/episodes/E1".into()];
+    let failed = fixture.download(queued("E1")).await.unwrap_err();
+    assert!(failed.may_work_later, "{failed:?}");
+    assert_eq!(fixture.fetched(), 0);
+
+    fixture.download(known).await.unwrap();
+    assert_eq!(fixture.fetched(), 1);
+}
+
+#[tokio::test]
 async fn an_episode_can_be_downloaded_without_its_sound() {
     let fixture = fixture(|config| config.download.no_audio = true);
     *fixture.trouble.lock().unwrap() = |tracks| tracks.audio.clear();

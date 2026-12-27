@@ -115,19 +115,22 @@ public sealed class TrackLoaderTests : IDisposable
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            var path = request.RequestUri!.AbsolutePath.Trim('/').Split('/');
-            Assert.Equal("Bearer token", request.RequestUri.Host == "cdn.example.test" ? "Bearer token" : request.Headers.Authorization?.ToString());
-            var (status, answer) = path switch
+            var address = request.RequestUri!;
+            if (address.Host != "cdn.example.test") Assert.Equal("Bearer token", request.Headers.Authorization?.ToString());
+            var path = address.AbsolutePath.Trim('/').Split('/');
+            var isRefused = path[0] == "v3" && Refusal != null;
+            var answer = path[0] switch
             {
-                ["v3", _, .., "play"] when Refusal != null => (HttpStatusCode.Forbidden, Refusal),
-                ["v3", var id, .., "play"] => (HttpStatusCode.OK, Play(id)),
-                ["v1", "token", var id, "lock", "inactive"] => (HttpStatusCode.OK, Release(id)),
-                [var id, "manifest.mpd"] => (HttpStatusCode.OK, Manifest(id)),
-                [_, _, "init.mp4"] => (HttpStatusCode.OK, "init "),
-                [var id, var kind, "segment-1.m4s"] => (HttpStatusCode.OK, $"{kind} of {id}"),
-                _ => (HttpStatusCode.NotFound, "")
+                "v3" => Refusal ?? Play(path[1]),
+                "v1" => Release(path[2]),
+                _ when path[^1] == "manifest.mpd" => Manifest(path[0]),
+                _ when path[^1] == "init.mp4" => "init ",
+                _ => $"{path[1]} of {path[0]}"
             };
-            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(answer) });
+            return Task.FromResult(new HttpResponseMessage(isRefused ? HttpStatusCode.Forbidden : HttpStatusCode.OK)
+            {
+                Content = new StringContent(answer)
+            });
         }
 
         private string Release(string id)

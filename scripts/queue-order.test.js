@@ -2,8 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const requests = require('../src/Cruncharr.API/wwwroot/js/calendar-request-state.js');
-const source = fs.readFileSync(require.resolve('../src/Cruncharr.API/wwwroot/js/app.js'), 'utf8');
+const requests = require('../assets/js/calendar-request-state.js');
+const source = fs.readFileSync(require.resolve('../assets/js/app.js'), 'utf8');
 
 // Selected episodes are grouped by dub choice before they are queued, so they used to be posted in
 // grouping/selection order and downloads started out of release order.
@@ -14,7 +14,7 @@ function app(multiDubReply) {
     const addButton = { ...element, textContent: 'Download', disabled: false, setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; } };
     const context = vm.createContext({
         URL, Headers, AbortController, console,
-        CruncharrLibrary: require('../src/Cruncharr.API/wwwroot/js/library-state.js'),
+        CruncharrLibrary: require('../assets/js/library-state.js'),
         CruncharrCalendarRequests: requests,
         document: {
             addEventListener() {},

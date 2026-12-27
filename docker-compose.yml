@@ -74,13 +74,6 @@ services:
       # Output configuration
       - CRUNCHYROLL_OUTPUT_DIR=/downloads
       - CRUNCHYROLL_TEMP_DIR=/tmp/cruncharr
-      
-      # Queue configuration (optional - can also be set in config file)
-      # - CRUNCHYROLL_QUEUE_PERSIST=true
-      # - CRUNCHYROLL_QUEUE_AUTO_DOWNLOAD=true
-      
-      # Webhook for notifications (optional)
-      - CRUNCHYROLL_WEBHOOK_URL=${CRUNCHYROLL_WEBHOOK_URL:-}
     healthcheck:
       test: ["CMD", "grep", "-q", ":2189 ", "/proc/net/tcp", "/proc/net/tcp6"]
       interval: 30s

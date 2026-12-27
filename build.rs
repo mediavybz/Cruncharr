@@ -6,7 +6,7 @@ use std::{env, fs};
 
 use sha2::{Digest, Sha256};
 
-const PAGE: &str = "src/Cruncharr.API/wwwroot";
+const PAGE: &str = "assets";
 
 fn main() {
     println!("cargo:rerun-if-changed={PAGE}");

@@ -78,15 +78,6 @@ impl ConfigStore {
         self.current.subscribe()
     }
 
-    /// Reads the file again. Only needed while the C# app still saves the settings.
-    pub fn reload(&self) {
-        if let Ok(config) = open(&self.path) {
-            if config != *self.get() {
-                self.current.send_replace(Arc::new(config));
-            }
-        }
-    }
-
     pub fn load_error(&self) -> Option<&str> {
         self.load_error.as_deref()
     }

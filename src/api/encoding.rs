@@ -7,12 +7,9 @@ use serde_json::{json, Value};
 use super::{ApiError, AppState, Body};
 use crate::encoding::{self, Preset};
 
-pub fn read_routes() -> Router<AppState> {
-    Router::new().route("/api/v1/encoding/preview", post(preview))
-}
-
-pub fn write_routes() -> Router<AppState> {
+pub fn routes() -> Router<AppState> {
     Router::new()
+        .route("/api/v1/encoding/preview", post(preview))
         .route("/api/v1/encoding/presets", get(names).post(save))
         .route("/api/v1/encoding/presets/all", get(all))
         .route(

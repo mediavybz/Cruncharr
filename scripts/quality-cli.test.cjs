@@ -4,7 +4,9 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 test('the quality command rejects unsupported options', () => {
-    const result = spawnSync(process.execPath, [path.join(__dirname, 'quality.cjs'), '--skip-tests'], { encoding: 'utf8' });
-    assert.equal(result.status, 1);
-    assert.match(result.stderr, /Usage:/);
+    for (const args of [['--skip-tests'], ['--base'], ['--part', 'nothing'], ['--part', 'toString']]) {
+        const result = spawnSync(process.execPath, [path.join(__dirname, 'quality.cjs'), ...args], { encoding: 'utf8' });
+        assert.equal(result.status, 1, args.join(' '));
+        assert.match(result.stderr, /Usage:/);
+    }
 });

@@ -2,15 +2,15 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const source = fs.readFileSync(require.resolve('../src/Cruncharr.API/wwwroot/js/app.js'), 'utf8');
+const source = fs.readFileSync(require.resolve('../assets/js/app.js'), 'utf8');
 
 function app(episodes) {
     const elements = Object.fromEntries(['add-edition-note', 'add-episodes-list', 'add-all-checkbox', 'add-btn', 'season-dropdown']
         .map(id => [id, { innerHTML: '', hidden: true, value: '', checked: false, disabled: true }]));
     const context = vm.createContext({
         URL, Headers, AbortController, console,
-        CruncharrLibrary: require('../src/Cruncharr.API/wwwroot/js/library-state.js'),
-        CruncharrCalendarRequests: require('../src/Cruncharr.API/wwwroot/js/calendar-request-state.js'),
+        CruncharrLibrary: require('../assets/js/library-state.js'),
+        CruncharrCalendarRequests: require('../assets/js/calendar-request-state.js'),
         document: {
             addEventListener() {}, querySelectorAll: () => [],
             createElement: () => ({ textContent: '', get innerHTML() { return this.textContent.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'); } }),

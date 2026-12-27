@@ -48,27 +48,27 @@ if [ "$(/usr/bin/id -u)" = "0" ]; then
     /bin/chown "${PUID}:${PGID}" /downloads /widevine /tools 2>/dev/null || true
     /bin/chown -R "${PUID}:${PGID}" /config /tmp/cruncharr 2>/dev/null || true
 
-    echo "[Cruncharr] Directory setup complete. Starting API as ${PUID}:${PGID}..."
+    echo "[Cruncharr] Directory setup complete. Starting as ${PUID}:${PGID}..."
     PATH="$APP_PATH"
     export PATH
     # Drop privileges with whichever helper the base image ships (gosu on Debian,
     # su-exec on Alpine), located by absolute path so nothing under /tools or /app
     # can stand in for them.
     if [ -x /usr/sbin/gosu ]; then
-        exec /usr/sbin/gosu "${PUID}:${PGID}" ./cruncharr-api "$@"
+        exec /usr/sbin/gosu "${PUID}:${PGID}" ./cruncharr "$@"
     elif [ -x /usr/local/bin/gosu ]; then
-        exec /usr/local/bin/gosu "${PUID}:${PGID}" ./cruncharr-api "$@"
+        exec /usr/local/bin/gosu "${PUID}:${PGID}" ./cruncharr "$@"
     elif [ -x /sbin/su-exec ]; then
-        exec /sbin/su-exec "${PUID}:${PGID}" ./cruncharr-api "$@"
+        exec /sbin/su-exec "${PUID}:${PGID}" ./cruncharr "$@"
     else
         echo "[Cruncharr] WARNING: no gosu/su-exec found; running as root."
-        exec ./cruncharr-api "$@"
+        exec ./cruncharr "$@"
     fi
 else
     # Already running as a non-root user (e.g. compose `user:` override). Just run;
     # the mounts must already be writable by this user.
-    echo "[Cruncharr] Running as $(/usr/bin/id -u):$(/usr/bin/id -g) (non-root). Starting API..."
+    echo "[Cruncharr] Running as $(/usr/bin/id -u):$(/usr/bin/id -g) (non-root). Starting..."
     PATH="$APP_PATH"
     export PATH
-    exec ./cruncharr-api "$@"
+    exec ./cruncharr "$@"
 fi

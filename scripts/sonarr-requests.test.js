@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const source = fs.readFileSync(require.resolve('../src/Cruncharr.API/wwwroot/js/app.js'), 'utf8');
+const source = fs.readFileSync(require.resolve('../assets/js/app.js'), 'utf8');
 function app(replies, choice) {
     const calls = [];
     const context = vm.createContext({

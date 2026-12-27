@@ -2,8 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const requests = require('../src/Cruncharr.API/wwwroot/js/calendar-request-state.js');
-const source = fs.readFileSync(require.resolve('../src/Cruncharr.API/wwwroot/js/app.js'), 'utf8');
+const requests = require('../assets/js/calendar-request-state.js');
+const source = fs.readFileSync(require.resolve('../assets/js/app.js'), 'utf8');
 
 function app() {
     const popup = { innerHTML: '', style: {}, insertAdjacentHTML(_, html) { this.innerHTML += html; } };
@@ -14,7 +14,7 @@ function app() {
     let nextTimer = 0;
     const context = vm.createContext({
         URL, Headers, AbortController, AbortSignal, console,
-        CruncharrLibrary: require('../src/Cruncharr.API/wwwroot/js/library-state.js'),
+        CruncharrLibrary: require('../assets/js/library-state.js'),
         CruncharrCalendarRequests: requests,
         document: {
             addEventListener() {},

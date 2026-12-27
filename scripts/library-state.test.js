@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {createIndex, findSeries} = require('../src/Cruncharr.API/wwwroot/js/library-state.js');
+const {createIndex, findSeries} = require('../assets/js/library-state.js');
 
 test('year-qualified editions need a verified provider identity when the unsuffixed name is ambiguous', () => {
     const original = {sonarrSeriesId:1,title:'Witchblade'};

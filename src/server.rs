@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use tokio::time::MissedTickBehavior;
 
-use crate::api::{self, AppState, Guards, LegacyApp};
+use crate::api::{self, AppState, Guards};
 use crate::calendar::Calendar;
 use crate::config::{self, ConfigStore};
 use crate::images::ImageCache;
@@ -16,10 +16,10 @@ use crate::language_prefs::LanguagePrefs;
 use crate::logs::LogStore;
 use crate::parts::Parts;
 use crate::queue::Queue;
-use crate::requests::{Holds, Requests};
+use crate::requests::Holds;
 use crate::scheduler::{Scheduler, Services};
 use crate::sonarr::Library;
-use crate::updates::{Updates, CURRENT_VERSION};
+use crate::updates::CURRENT_VERSION;
 
 /// How long requests may take once the app was told to stop.
 const LAST_ANSWERS: Duration = Duration::from_secs(3);
@@ -30,71 +30,10 @@ pub async fn run(logs: LogStore) -> Result<(), Box<dyn Error>> {
     if let Some(error) = config.load_error() {
         tracing::error!("{error}");
     }
-    let folder = config.dir().to_owned();
-    std::fs::create_dir_all(&folder)?;
+    std::fs::create_dir_all(config.dir())?;
     follow_log_setting(config.clone(), logs.clone());
 
-    let Parts {
-        webhooks,
-        notifier,
-        http,
-        session,
-        catalog,
-        sonarr,
-        identities,
-        history,
-        requests,
-        presets,
-        workload,
-        downloads,
-    } = Parts::new(config.clone())?;
-    let queue = Arc::new(Queue::open(
-        config.clone(),
-        downloads,
-        notifier.clone(),
-        workload.clone(),
-    ));
-    let holds = Holds::new(config.clone(), sonarr.clone(), history.clone());
-    let updates = Arc::new(Updates::default());
-    let scheduler = Arc::new(Scheduler::open(Services {
-        config: config.clone(),
-        session: session.clone(),
-        catalog: catalog.clone(),
-        history: history.clone(),
-        queue: queue.clone(),
-        requests: requests.clone(),
-        notifier: notifier.clone(),
-    }));
-
-    let state = AppState {
-        logs,
-        languages: Arc::new(LanguagePrefs::open(folder.join("language_prefs.json"))),
-        presets,
-        images: Arc::new(ImageCache::new(folder.join("imgcache"))?),
-        webhooks,
-        session: session.clone(),
-        calendar: Arc::new(Calendar::new(
-            config.clone(),
-            http,
-            catalog.clone(),
-            history.clone(),
-        )),
-        library: Arc::new(Library::new(
-            sonarr.clone(),
-            identities,
-            catalog.clone(),
-            folder.join("sonarr-library-identities.json"),
-        )),
-        history,
-        sonarr,
-        requests: requests.clone(),
-        queue: queue.clone(),
-        scheduler: scheduler.clone(),
-        workload,
-        updates: updates.clone(),
-        catalog,
-        config: config.clone(),
-    };
+    let state = assemble(config.clone(), logs)?;
     let guards = Guards::from_env();
     if !guards.has_api_key() {
         tracing::warn!(
@@ -103,18 +42,22 @@ pub async fn run(logs: LogStore) -> Result<(), Box<dyn Error>> {
         );
     }
 
-    let legacy = LegacyApp::from_env();
-    if legacy.is_none() {
-        tokio::spawn(async move { updates.keep_checking(config, notifier).await });
-        tokio::spawn(async move {
-            // The first check needs to know who is signed in.
-            session.start().await;
-            scheduler.keep_up().await;
-        });
-        tokio::spawn(queue.clone().run());
-        tokio::spawn(keep_sonarr_informed(queue, holds, requests));
-    }
-    let app = api::router(state, guards, legacy);
+    let AppState {
+        updates, notifier, ..
+    } = state.clone();
+    tokio::spawn(async move { updates.keep_checking(config, notifier).await });
+    let AppState {
+        session, scheduler, ..
+    } = state.clone();
+    tokio::spawn(async move {
+        // The first check needs to know who is signed in.
+        session.start().await;
+        scheduler.keep_up().await;
+    });
+    tokio::spawn(state.queue.clone().run());
+    tokio::spawn(keep_sonarr_informed(state.clone()));
+
+    let app = api::router(state, guards);
     let listener = tokio::net::TcpListener::bind(listen_address()?).await?;
     tracing::info!(
         "Cruncharr {} listening on {}",
@@ -141,8 +84,81 @@ pub async fn run(logs: LogStore) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Everything the server consists of. Nothing runs yet.
+pub fn assemble(config: Arc<ConfigStore>, logs: LogStore) -> Result<AppState, Box<dyn Error>> {
+    let folder = config.dir().to_owned();
+    let Parts {
+        webhooks,
+        notifier,
+        http,
+        session,
+        catalog,
+        sonarr,
+        identities,
+        history,
+        requests,
+        presets,
+        workload,
+        downloads,
+    } = Parts::new(config.clone())?;
+    let queue = Arc::new(Queue::open(
+        config.clone(),
+        downloads,
+        notifier.clone(),
+        workload.clone(),
+    ));
+    let scheduler = Arc::new(Scheduler::open(Services {
+        config: config.clone(),
+        session: session.clone(),
+        catalog: catalog.clone(),
+        history: history.clone(),
+        queue: queue.clone(),
+        requests: requests.clone(),
+        notifier: notifier.clone(),
+    }));
+
+    Ok(AppState {
+        logs,
+        languages: Arc::new(LanguagePrefs::open(folder.join("language_prefs.json"))),
+        presets,
+        images: Arc::new(ImageCache::new(folder.join("imgcache"))?),
+        webhooks,
+        session,
+        calendar: Arc::new(Calendar::new(
+            config.clone(),
+            http,
+            catalog.clone(),
+            history.clone(),
+        )),
+        library: Arc::new(Library::new(
+            sonarr.clone(),
+            identities,
+            catalog.clone(),
+            folder.join("sonarr-library-identities.json"),
+        )),
+        history,
+        sonarr,
+        requests,
+        queue,
+        scheduler,
+        workload,
+        updates: Arc::default(),
+        catalog,
+        config,
+        notifier,
+    })
+}
+
 /// Keeps Sonarr from fetching what is downloaded here, and hands over what is finished.
-async fn keep_sonarr_informed(queue: Arc<Queue>, holds: Holds, requests: Arc<Requests>) {
+async fn keep_sonarr_informed(state: AppState) {
+    let AppState {
+        queue, requests, ..
+    } = &state;
+    let holds = Holds::new(
+        state.config.clone(),
+        state.sonarr.clone(),
+        state.history.clone(),
+    );
     let mut rounds = tokio::time::interval(BETWEEN_ROUNDS);
     rounds.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {

@@ -9,13 +9,14 @@ mod guards;
 mod health;
 mod history;
 mod languages;
-mod legacy;
 mod media;
 mod queue;
 mod scheduler;
 mod series;
 mod settings;
 mod sonarr;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 
@@ -39,6 +40,7 @@ use crate::history::History;
 use crate::images::ImageCache;
 use crate::language_prefs::LanguagePrefs;
 use crate::logs::LogStore;
+use crate::notifications::Notifier;
 use crate::queue::Queue;
 use crate::requests::Requests;
 use crate::scheduler::Scheduler;
@@ -46,7 +48,6 @@ use crate::sonarr::{Library, Sonarr};
 use crate::updates::Updates;
 use crate::webhook::WebhookSender;
 pub use guards::Guards;
-pub use legacy::LegacyApp;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -67,24 +68,20 @@ pub struct AppState {
     pub scheduler: Arc<Scheduler>,
     pub workload: Arc<Workload>,
     pub updates: Arc<Updates>,
+    pub notifier: Arc<Notifier>,
 }
 
 /// Choosing episodes of a long show sends back its whole list.
 const LARGEST_BODY: usize = 30_000_000;
 
-pub fn router(state: AppState, guards: Guards, legacy: Option<LegacyApp>) -> Router {
+pub fn router(state: AppState, guards: Guards) -> Router {
     let origins: Vec<_> = guards.origins().collect();
     let cors = CorsLayer::new()
         .allow_origin(origins)
         .allow_methods(Any)
         .allow_headers(Any);
 
-    let pages = Router::new()
-        .merge(encoding::read_routes())
-        .merge(media::routes());
-    // The C# app keeps these in memory. It stays in charge of them until its last part is gone,
-    // so the two never overwrite each other's files or end each other's Crunchyroll session.
-    let owned = Router::new()
+    Router::new()
         .merge(auth::routes())
         .merge(series::routes())
         .merge(calendar::routes())
@@ -95,24 +92,11 @@ pub fn router(state: AppState, guards: Guards, legacy: Option<LegacyApp>) -> Rou
         .merge(health::routes())
         .merge(settings::routes())
         .merge(languages::routes())
-        .merge(encoding::write_routes())
-        .merge(diagnostics::routes());
-
-    let app = match legacy {
-        Some(legacy) => {
-            let config = state.config.clone();
-            let refresh = middleware::from_fn(move |request: Request, next: middleware::Next| {
-                config.reload();
-                next.run(request)
-            });
-            let forwarded = Router::new()
-                .route("/api/{*path}", axum::routing::any(legacy::forward))
-                .with_state(legacy);
-            pages.with_state(state).layer(refresh).merge(forwarded)
-        }
-        None => pages.merge(owned).with_state(state),
-    };
-    app.fallback(assets::serve)
+        .merge(encoding::routes())
+        .merge(media::routes())
+        .merge(diagnostics::routes())
+        .with_state(state)
+        .fallback(assets::serve)
         .layer(DefaultBodyLimit::max(LARGEST_BODY))
         .layer(CompressionLayer::new().compress_when(is_worth_compressing()))
         .layer(middleware::from_fn_with_state(

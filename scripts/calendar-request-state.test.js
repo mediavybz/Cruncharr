@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const {
     createLatestRequestGate,
     normalizeDubFilter
-} = require('../src/Cruncharr.API/wwwroot/js/calendar-request-state.js');
+} = require('../assets/js/calendar-request-state.js');
 
 test('new calendar request cancels and supersedes the initial all-language request', () => {
     const gate = createLatestRequestGate();

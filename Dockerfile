@@ -1,9 +1,9 @@
-# Production image for the .NET API/CLI and native media tools.
+# Production image: the Rust server, the .NET program that loads tracks, and the media tools.
 #
-# The SDK stage cross-publishes self-contained, single-file, trimmed binaries for
-# TARGETARCH on BUILDPLATFORM. The native stage obtains ffmpeg and builds Bento4.
-# The final Debian slim stage contains neither the .NET SDK nor build toolchains.
+# Both programs are cross-built for TARGETARCH on BUILDPLATFORM. The native stage obtains ffmpeg
+# and builds Bento4. The final Debian slim stage contains no SDK and no build tools.
 
+ARG RUST_IMAGE=rust:1.100.1-bookworm
 ARG DOTNET_SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:8.0.423-bookworm-slim
 ARG DEBIAN_IMAGE=debian:bookworm-20260713-slim
 ARG FFMPEG_RELEASE=autobuild-2026-12-13-12-49
@@ -14,55 +14,65 @@ ARG BENTO4_COMMIT=b8c50a078356a1c3444ce0a8744634ed488424a4
 ARG BENTO4_SHA256=d8aee66b20b04516de724f0d2146f928d6001fc9f280f5ce14b7858bc90b7889
 ARG SOURCE_REVISION
 
-# -- Stage 1: .NET build -------------------------------------------------------
-FROM --platform=$BUILDPLATFORM ${DOTNET_SDK_IMAGE} AS dotnet-build
+# -- Stage 1: Rust build --------------------------------------------------------
+FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build
+ARG TARGETARCH
+ARG BUILDARCH
+WORKDIR /src
+RUN set -eux; \
+    case "$TARGETARCH" in \
+        amd64) echo x86_64-unknown-linux-gnu > /target-triple; GCC=x86-64-linux-gnu ;; \
+        arm64) echo aarch64-unknown-linux-gnu > /target-triple; GCC=aarch64-linux-gnu ;; \
+        *) echo "Unsupported target architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    if [ "$TARGETARCH" != "$BUILDARCH" ]; then \
+        apt-get update; \
+        apt-get install -y --no-install-recommends "gcc-$GCC" "libc6-dev-$TARGETARCH-cross"; \
+    fi; \
+    rustup target add "$(cat /target-triple)"
+ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc
+
+COPY Cargo.toml Cargo.lock build.rs ./
+COPY assets ./assets
+COPY src/ ./src/
+ARG SOURCE_REVISION
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cruncharr-target-$TARGETARCH,target=/src/target \
+    set -eux; \
+    TRIPLE="$(cat /target-triple)"; \
+    SOURCE_REVISION="$SOURCE_REVISION" cargo build --release --locked --target "$TRIPLE"; \
+    install -D "target/$TRIPLE/release/cruncharr" /out/cruncharr
+
+# -- Stage 2: Program that loads tracks ------------------------------------------
+FROM --platform=$BUILDPLATFORM ${DOTNET_SDK_IMAGE} AS fetcher-build
 ARG TARGETARCH
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1 \
     NUGET_XMLDOC_MODE=skip
 WORKDIR /src
+RUN case "$TARGETARCH" in \
+        amd64) echo linux-x64 > /rid ;; \
+        arm64) echo linux-arm64 > /rid ;; \
+        *) echo "Unsupported target architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac
 
 # Restore from stable manifests before copying source so ordinary code changes
 # retain the expensive NuGet restore layer.
 COPY src/Cruncharr.Core/Cruncharr.Core.csproj src/Cruncharr.Core/
-COPY src/Cruncharr.API/Cruncharr.API.csproj src/Cruncharr.API/
-COPY src/Cruncharr.CLI/Cruncharr.CLI.csproj src/Cruncharr.CLI/
-RUN set -eux; \
-    case "$TARGETARCH" in \
-        amd64) RID=linux-x64 ;; \
-        arm64) RID=linux-arm64 ;; \
-        *) echo "Unsupported target architecture: $TARGETARCH" >&2; exit 1 ;; \
-    esac; \
-    dotnet restore src/Cruncharr.API/Cruncharr.API.csproj --runtime "$RID" \
-        -p:PublishSingleFile=true -p:PublishTrimmed=true -p:TrimMode=partial \
-        -p:InvariantGlobalization=true; \
-    dotnet restore src/Cruncharr.CLI/Cruncharr.CLI.csproj --runtime "$RID" \
-        -p:PublishSingleFile=true -p:PublishTrimmed=true -p:TrimMode=partial \
-        -p:InvariantGlobalization=true
+COPY src/Cruncharr.Fetcher/Cruncharr.Fetcher.csproj src/Cruncharr.Fetcher/
+RUN dotnet restore src/Cruncharr.Fetcher/Cruncharr.Fetcher.csproj --runtime "$(cat /rid)" \
+        -p:PublishSingleFile=true -p:PublishTrimmed=true -p:TrimMode=partial
 
 COPY src/Cruncharr.Core/ src/Cruncharr.Core/
-COPY src/Cruncharr.API/ src/Cruncharr.API/
-COPY src/Cruncharr.CLI/ src/Cruncharr.CLI/
-ARG SOURCE_REVISION
-RUN set -eux; \
-    case "$TARGETARCH" in \
-        amd64) RID=linux-x64 ;; \
-        arm64) RID=linux-arm64 ;; \
-        *) echo "Unsupported target architecture: $TARGETARCH" >&2; exit 1 ;; \
-    esac; \
-    dotnet publish src/Cruncharr.API/Cruncharr.API.csproj \
-        --configuration Release --runtime "$RID" --self-contained true --no-restore \
+COPY src/Cruncharr.Fetcher/ src/Cruncharr.Fetcher/
+RUN dotnet publish src/Cruncharr.Fetcher/Cruncharr.Fetcher.csproj \
+        --configuration Release --runtime "$(cat /rid)" --self-contained true --no-restore \
         -p:PublishSingleFile=true -p:PublishTrimmed=true -p:TrimMode=partial \
-        -p:InvariantGlobalization=true -p:SourceRevisionId="$SOURCE_REVISION" \
-        --output /out/api; \
-    dotnet publish src/Cruncharr.CLI/Cruncharr.CLI.csproj \
-        --configuration Release --runtime "$RID" --self-contained true --no-restore \
-        -p:PublishSingleFile=true -p:PublishTrimmed=true -p:TrimMode=partial \
-        -p:InvariantGlobalization=true -p:SourceRevisionId="$SOURCE_REVISION" \
-        --output /out/cli; \
-    test ! -e /out/api/Cruncharr.API.dll
+        --output /out \
+    && test ! -e /out/cruncharr-fetcher.dll
 
-# -- Stage 2: Native tools ----------------------------------------------------
+# -- Stage 3: Native tools ----------------------------------------------------
 # All download/build tools stay in this stage and never reach the final image.
 FROM ${DEBIAN_IMAGE} AS native-build
 ARG TARGETARCH
@@ -98,31 +108,28 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && cp /tmp/bento4/build/mp4decrypt /usr/local/bin/ \
     && chmod +x /usr/local/bin/mp4decrypt
 
-# -- Stage 3: Runtime ---------------------------------------------------------
+# -- Stage 4: Runtime ---------------------------------------------------------
 # No curl, xz-utils, compilers, SDK, package manager metadata, or git remain.
 FROM ${DEBIAN_IMAGE} AS runtime
 
-# ffmpeg/ffprobe are static. mp4decrypt and the .NET apphost use glibc/libstdc++
-# supplied by the Debian runtime packages below.
+# ffmpeg/ffprobe are static. The other programs use glibc/libstdc++ from Debian.
 COPY --from=native-build /usr/local/bin/ffmpeg /usr/local/bin/ffprobe /usr/local/bin/mp4decrypt /usr/local/bin/
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates mkvtoolnix gosu pci.ids \
+        ca-certificates mkvtoolnix gosu pci.ids tini tzdata \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -u 1000 -m -s /bin/sh cruncharr \
     && mkdir -p /downloads /config /tools /widevine /tmp/cruncharr /app/fonts \
     && chown -R cruncharr:cruncharr /downloads /config /tools /widevine /tmp/cruncharr /app/fonts
 
 WORKDIR /app
-COPY --from=dotnet-build --chmod=0755 /out/api/Cruncharr.API ./cruncharr-api
-COPY --from=dotnet-build --chmod=0755 /out/cli/cruncharr /usr/local/bin/cruncharr
-COPY --from=dotnet-build /out/api/wwwroot ./wwwroot
+COPY --from=rust-build --chmod=0755 /out/cruncharr ./cruncharr
+COPY --from=fetcher-build --chmod=0755 /out/cruncharr-fetcher ./fetcher/cruncharr-fetcher
 COPY --chmod=0755 docker/entrypoint.sh ./docker-entrypoint.sh
 
 # C.UTF-8 is built into glibc and preserves non-ASCII paths passed to native tools.
 ENV LANG=C.UTF-8
 ENV LC_ALL=C.UTF-8
-ENV ASPNETCORE_URLS=http://+:8585
 ENV CRUNCHYROLL_CONFIG_PATH=/config/cruncharr.yaml
 ENV CRUNCHYROLL_OUTPUT_DIR=/downloads
 ENV CRUNCHYROLL_TEMP_DIR=/tmp/cruncharr
@@ -136,6 +143,6 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=30s --retries=3 \
     CMD grep -q ':2189 ' /proc/net/tcp /proc/net/tcp6 2>/dev/null || exit 1
 
 # /app itself stays root-owned (only /app/fonts is user-writable) so the unprivileged
-# process cannot replace the binaries or UI that the next start would run.
-# Starts as root only to align bind-mount ownership, then execs the API through gosu.
-ENTRYPOINT ["./docker-entrypoint.sh"]
+# process cannot replace the programs that the next start would run.
+# Starts as root only to align bind-mount ownership, then runs the server through gosu.
+ENTRYPOINT ["/usr/bin/tini", "--", "./docker-entrypoint.sh"]

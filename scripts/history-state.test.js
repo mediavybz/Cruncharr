@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const source = fs.readFileSync(require.resolve('../src/Cruncharr.API/wwwroot/js/app.js'), 'utf8');
+const source = fs.readFileSync(require.resolve('../assets/js/app.js'), 'utf8');
 
 function app() {
     const pending = [];
@@ -11,8 +11,8 @@ function app() {
     }]));
     const context = vm.createContext({
         URL, Headers, AbortController, console,
-        CruncharrLibrary: require('../src/Cruncharr.API/wwwroot/js/library-state.js'),
-        CruncharrCalendarRequests: require('../src/Cruncharr.API/wwwroot/js/calendar-request-state.js'),
+        CruncharrLibrary: require('../assets/js/library-state.js'),
+        CruncharrCalendarRequests: require('../assets/js/calendar-request-state.js'),
         document: {
             addEventListener() {}, getElementById: id => elements.get(id),
             createElement: () => ({ textContent: '', get innerHTML() { return this.textContent; } })

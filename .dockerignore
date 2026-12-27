@@ -9,6 +9,7 @@ _builds
 # Build outputs (the image restores/builds fresh)
 **/bin/
 **/obj/
+target/
 artifacts/
 docker-build/
 TestResults/

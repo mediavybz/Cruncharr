@@ -22,13 +22,11 @@ use crate::crunchyroll::Catalog;
 use crate::history::{self, History};
 use crate::moment;
 use crate::sonarr::titles::TitleIndex;
-use crate::sonarr::{Age, Identities, Import, Series, Sonarr};
+use crate::sonarr::{Age, Identities, Import, Series, Sonarr, SEARCH_LASTS};
 
 use file::StateFile;
 pub use holds::Holds;
 
-/// A search that was sent this recently is not sent again.
-const SEARCH_LASTS: TimeDelta = TimeDelta::minutes(30);
 const EPISODES_LAST: TimeDelta = TimeDelta::minutes(10);
 /// Reads the episodes of every matched show, so it must not run often.
 const LIBRARY_LASTS: Duration = Duration::from_secs(10 * 60);

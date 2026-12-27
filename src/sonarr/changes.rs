@@ -15,7 +15,7 @@ use crate::json;
 
 const BUDGET: Duration = Duration::from_secs(20);
 /// A search that was sent this recently is not sent again.
-const SEARCH_LASTS: TimeDelta = TimeDelta::minutes(30);
+pub const SEARCH_LASTS: TimeDelta = TimeDelta::minutes(30);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Profile {

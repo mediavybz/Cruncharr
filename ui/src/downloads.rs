@@ -7,6 +7,7 @@ use serde_json::json;
 use crate::app::{use_app, App};
 use crate::browser::{self, run};
 use crate::dates::{self, Form};
+use crate::http::Failure;
 use crate::icons::{self, icon, Symbol};
 use crate::schedule;
 use crate::widgets::{loading, title, Artwork, Empty, IconButton, Switch};
@@ -140,16 +141,16 @@ pub async fn load_totals(mut app: App) {
 
 /// Asks the server for a change of the queue, says how it went and shows the queue as it is then.
 async fn change(app: App, path: String, done: &'static str, failed: &'static str) {
-    match http::act(&path).await {
-        Ok(_) if done.is_empty() => {}
-        Ok(_) => app.succeed(done),
-        Err(failure) => app.fail_because(failed, failure),
-    }
-    load(app).await;
+    report(app, http::act(&path).await, done, failed).await;
 }
 
 async fn remove(app: App, path: String, done: &'static str, failed: &'static str) {
-    match http::delete(&path).await {
+    report(app, http::delete(&path).await, done, failed).await;
+}
+
+async fn report<T>(app: App, answer: Result<T, Failure>, done: &'static str, failed: &'static str) {
+    match answer {
+        Ok(_) if done.is_empty() => {}
         Ok(_) => app.succeed(done),
         Err(failure) => app.fail_because(failed, failure),
     }

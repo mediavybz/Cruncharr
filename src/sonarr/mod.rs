@@ -20,7 +20,7 @@ use crate::config::{self, ConfigStore};
 use crate::http::{send, Failure};
 use crate::json;
 
-pub use changes::Import;
+pub use changes::{Import, SEARCH_LASTS};
 pub use identity::Identities;
 pub use library::{Library, Verified};
 pub use naming::NamingRules;

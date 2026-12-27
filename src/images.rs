@@ -59,7 +59,7 @@ impl ImageCache {
     pub async fn get(&self, address: &str) -> Result<Image, ImageError> {
         let url = Url::parse(address)
             .map_err(|_| ImageError::NotAllowed("A valid absolute image url is required"))?;
-        if !is_crunchyroll(&url) {
+        if url.scheme() != "https" || !crate::http::is_crunchyroll(&url) {
             return Err(ImageError::NotAllowed(
                 "Only Crunchyroll image URLs are allowed",
             ));
@@ -197,11 +197,6 @@ fn remove_oldest(dir: &Path, limit: u64) -> std::io::Result<()> {
         }
     }
     Ok(())
-}
-
-fn is_crunchyroll(url: &Url) -> bool {
-    let host = url.host_str().unwrap_or_default();
-    url.scheme() == "https" && (host == "crunchyroll.com" || host.ends_with(".crunchyroll.com"))
 }
 
 /// The WebP version of a catalog thumbnail:

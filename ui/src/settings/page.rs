@@ -10,7 +10,7 @@ use super::fields::{self, Field, Range, Row, Section, Special};
 use super::scheduler::Scheduler;
 use super::sonarr::Sonarr;
 use super::streams::{Streams, ENDPOINTS};
-use super::{change, load, save_changes, scheduler, sonarr};
+use super::{change, load, save_before_leaving, save_changes, scheduler, sonarr};
 use crate::app::{use_app, App};
 use crate::browser::{self, run};
 use crate::dialogs::Dialog;
@@ -112,13 +112,19 @@ impl Tab {
 
 /// The tab that was open last, for as long as the page is.
 static TAB: GlobalSignal<Tab> = Signal::global(|| Tab::General);
-/// Counts up when a tab gets its first values back, so its fields are made anew.
-static RESETS: GlobalSignal<u32> = Signal::global(|| 0);
+/// Counts up when saved values take the place of what the fields show, so they are made anew.
+pub static RESETS: GlobalSignal<u32> = Signal::global(|| 0);
 
 #[component]
 pub fn SettingsPage() -> Element {
     let app = use_app();
-    use_hook(|| run(load(app)));
+    use_hook(|| {
+        run(async move {
+            if load(app).await {
+                *RESETS.write() += 1;
+            }
+        });
+    });
     let tab = TAB();
     let group = |name: &'static str, detail: &'static str, tabs: &'static [Tab]| {
         rsx! {
@@ -215,9 +221,9 @@ fn TabContent(tab: Tab) -> Element {
     }
 }
 
-/// Stays on the tab if its changes could not be saved.
+/// Stays on the tab at first if its changes could not be saved.
 async fn open(app: App, tab: Tab) {
-    if save_changes(app).await {
+    if save_before_leaving(app).await {
         *TAB.write() = tab;
     }
 }

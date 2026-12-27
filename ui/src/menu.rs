@@ -28,25 +28,7 @@ pub fn Menu(symbol: Symbol, name: &'static str, actions: Vec<Action>) -> Element
             place.set(None);
         }
     };
-    browser::use_listener("click", {
-        let own = format!("#{button_id}, #{button_id}-list");
-        move |event: Event| {
-            let target = event
-                .target()
-                .and_then(|target| target.dyn_into::<web_sys::Element>().ok());
-            if target
-                .and_then(|target| target.closest(&own).ok().flatten())
-                .is_none()
-            {
-                close();
-            }
-        }
-    });
-    browser::use_listener("keydown", move |event: web_sys::KeyboardEvent| {
-        if event.key() == "Escape" {
-            close();
-        }
-    });
+    browser::use_way_out(format!("#{button_id}, #{button_id}-list"), close);
     browser::use_listener("scroll", move |_: Event| close());
     let open = {
         let id = button_id.clone();

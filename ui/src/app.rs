@@ -127,7 +127,7 @@ impl App {
     }
 
     /// Opens a page. Settings that are not saved yet are saved first, and if that does not work the
-    /// user stays with them.
+    /// user stays with them at first.
     pub fn open(self, page: Page) {
         run(async move {
             self.leave_for(page).await;
@@ -135,7 +135,7 @@ impl App {
     }
 
     pub async fn leave_for(mut self, page: Page) -> bool {
-        if *self.page.peek() == Page::Settings && !settings::save_changes(self).await {
+        if *self.page.peek() == Page::Settings && !settings::save_before_leaving(self).await {
             return false;
         }
         browser::remember(LAST_PAGE, &page.id());

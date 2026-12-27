@@ -83,7 +83,9 @@ fn start(app: App) {
             splash.remove();
         });
     }
-    run(settings::load(app));
+    run(async move {
+        settings::load(app).await;
+    });
     run(app::load_version(app));
     run(suggestion::load(app));
     run(live::follow_queue(app));

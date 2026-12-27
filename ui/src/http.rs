@@ -7,6 +7,9 @@ use futures_util::future::{select, Either};
 use gloo_net::http::{Method, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::Blob;
 
 use crate::browser;
 
@@ -78,6 +81,12 @@ pub fn delete(path: &str) -> impl Future<Output = Result<Value, Failure>> + '_ {
 /// The answer as it came, for files.
 pub async fn fetch(path: &str) -> Result<Response, Failure> {
     send(Method::GET, path, None).await
+}
+
+/// Leaves the content with the browser, so that it may be larger than the memory of the page.
+pub async fn blob(answer: Response) -> Result<Blob, JsValue> {
+    let content = web_sys::Response::from(answer).blob()?;
+    JsFuture::from(content).await.map(JsCast::unchecked_into)
 }
 
 async fn change(method: Method, path: &str, body: Option<Value>) -> Result<Value, Failure> {

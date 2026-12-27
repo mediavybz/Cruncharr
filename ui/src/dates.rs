@@ -30,8 +30,6 @@ pub enum Form {
     Date,
     /// "Thu"
     Weekday,
-    /// "12/24/2026"
-    Short,
     /// "12/24/2026, 3:05:12 PM"
     Full,
 }
@@ -47,11 +45,6 @@ pub fn written(time: f64, form: Form) -> String {
         Form::Day => &[("month", "short"), ("day", "numeric")],
         Form::Date => &[("month", "short"), ("day", "numeric"), ("year", "numeric")],
         Form::Weekday => &[("weekday", "short")],
-        Form::Short => &[
-            ("month", "numeric"),
-            ("day", "numeric"),
-            ("year", "numeric"),
-        ],
         Form::Full => &[],
     };
     let options = Object::new();

@@ -32,6 +32,8 @@ pub struct Settings {
     known: Value,
     /// Not saved yet. The page already shows them.
     changed: BTreeMap<String, Value>,
+    /// The changes that could not be saved the last time.
+    refused: BTreeMap<String, Value>,
     edits: u32,
     is_saving: bool,
 }
@@ -74,8 +76,11 @@ impl Settings {
             .collect()
     }
 
-    /// Takes over what is saved already.
+    /// Takes over what is saved already. Before the settings are loaded there is no need to.
     pub fn set(&mut self, path: &str, value: Value) {
+        if !self.is_loaded() {
+            return;
+        }
         if let Some((section, name)) = path.split_once('.') {
             self.known[section][name] = value;
         }
@@ -94,8 +99,9 @@ fn request(changed: &BTreeMap<String, Value>) -> Value {
     Value::Object(sections)
 }
 
-/// Loads the settings, and tries again for a while if the server does not answer.
-pub async fn load(mut app: App) {
+/// Loads the settings, and tries again for a while if the server does not answer. Returns whether
+/// fields that are shown already have to be made anew.
+pub async fn load(mut app: App) -> bool {
     for attempt in 1..=TRIES {
         match http::get_within::<Value>("/api/v1/config", LONGEST_LOAD).await {
             Ok(settings) => {
@@ -105,12 +111,15 @@ pub async fn load(mut app: App) {
                     .unwrap_or_default()
                     .to_owned();
                 let is_first = !app.settings.peek().is_loaded();
+                let is_news = app.settings.peek().known != settings;
+                // What the user is changing right now stays.
+                let is_editing = !app.settings.peek().changed.is_empty();
                 app.settings.write().known = settings;
                 app.is_connected.set(Some(true));
                 if is_first && !problem.is_empty() {
                     app.fail(problem);
                 }
-                return;
+                return is_news && !is_first && !is_editing;
             }
             Err(failure) => app.fail_because("Settings were not loaded", failure),
         }
@@ -119,6 +128,7 @@ pub async fn load(mut app: App) {
             pause(NEXT_TRY).await;
         }
     }
+    false
 }
 
 /// Shows a change at once, and saves it after a pause.
@@ -140,6 +150,22 @@ pub fn change(mut app: App, path: &str, value: Value) {
     });
 }
 
+/// Saves what is not saved yet. Returns false if the user should stay and correct it. They are told
+/// once; after that, the change is given up, so that they are never locked in here.
+pub async fn save_before_leaving(mut app: App) -> bool {
+    let is_hopeless = {
+        let settings = app.settings.peek();
+        !settings.changed.is_empty() && settings.changed == settings.refused
+    };
+    if is_hopeless {
+        let mut settings = app.settings.write();
+        settings.changed.clear();
+        settings.refused.clear();
+        return true;
+    }
+    save_changes(app).await
+}
+
 /// Whether everything is saved. One request at a time, so an older one cannot win.
 pub async fn save_changes(mut app: App) -> bool {
     while app.settings.peek().is_saving {
@@ -159,6 +185,10 @@ pub async fn save_changes(mut app: App) -> bool {
     {
         let mut settings = app.settings.write();
         settings.is_saving = false;
+        settings.refused = match &answer {
+            Ok(_) => BTreeMap::new(),
+            Err(_) => sent.clone(),
+        };
         if let Some(saved) = saved {
             settings.known = saved;
             settings

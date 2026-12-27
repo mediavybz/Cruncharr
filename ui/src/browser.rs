@@ -5,10 +5,11 @@ use std::rc::Rc;
 
 use dioxus::core::{current_scope_id, Runtime};
 use dioxus::prelude::*;
+use dioxus::web::WebEventExt;
 use futures_channel::oneshot;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Document, Element, Event, KeyboardEvent, Storage, Window};
+use web_sys::{Document, Element, Event, HtmlInputElement, KeyboardEvent, Storage, Window};
 
 pub fn window() -> Window {
     web_sys::window().expect("the page runs in a browser")
@@ -104,12 +105,12 @@ pub fn use_listener<E: JsCast + 'static>(name: &'static str, mut work: impl FnMu
 }
 
 /// Calls back when the user clicks beside what the selector names, or presses Escape.
-pub fn use_way_out(selector: &'static str, mut leave: impl FnMut() + Copy + 'static) {
+pub fn use_way_out(selector: impl AsRef<str> + 'static, mut leave: impl FnMut() + Copy + 'static) {
     use_listener("click", move |event: Event| {
         let target = event
             .target()
             .and_then(|target| target.dyn_into::<Element>().ok());
-        let inside = target.and_then(|target| target.closest(selector).ok().flatten());
+        let inside = target.and_then(|target| target.closest(selector.as_ref()).ok().flatten());
         if inside.is_none() {
             leave();
         }
@@ -150,6 +151,17 @@ impl Work {
             let _ = ended.await;
             self.is_busy.set(false);
         });
+    }
+}
+
+/// Sets what a box shows. The browser has ticked it already, even if that is not accepted.
+pub fn check(event: &FormEvent, is_on: bool) {
+    let target = event
+        .data()
+        .try_as_web_event()
+        .and_then(|event| event.target());
+    if let Some(input) = target.and_then(|target| target.dyn_into::<HtmlInputElement>().ok()) {
+        input.set_checked(is_on);
     }
 }
 

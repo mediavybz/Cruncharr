@@ -339,7 +339,11 @@ pub fn AddDownload() -> Element {
                     r#type: "checkbox",
                     id: "add-all-checkbox",
                     checked: show.is_some_and(Show::is_all_chosen),
-                    onchange: move |event| choose_all(app, event.checked()),
+                    onchange: move |event| {
+                        choose_all(app, event.checked());
+                        let selection = app.selection.peek();
+                        browser::check(&event, selection.show().is_some_and(Show::is_all_chosen));
+                    },
                 }
                 " Select all"
             }
@@ -578,7 +582,15 @@ fn EpisodeRow(
                 "aria-label": "Select episode",
                 checked: is_chosen,
                 onclick: move |event| event.stop_propagation(),
-                onchange: move |_| toggle_by_box(),
+                onchange: {
+                    let key = listed.key.clone();
+                    move |event| {
+                        toggle_by_box();
+                        let selection = app.selection.peek();
+                        let show = selection.show();
+                        browser::check(&event, show.is_some_and(|show| show.is_chosen(&key)));
+                    }
+                },
             }
         }
     }

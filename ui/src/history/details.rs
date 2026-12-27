@@ -11,7 +11,6 @@ use super::shows::{plain_dubs, Episode, Rules, Season, Show, State};
 use super::{add_all, load_show, match_episodes, refresh_show, remove};
 use crate::app::use_app;
 use crate::browser::{run, use_work};
-use crate::dates::{self, Form};
 use crate::dialogs::Frame;
 use crate::icons::{self, icon};
 use crate::library::SonarrBadge;
@@ -150,15 +149,11 @@ fn EpisodeRow(show: Rc<Show>, season: String, episode: Episode, rules: Memo<Rule
         State::Complete => "status-full",
     };
     let details = episode.details(&rules.read(), is_sonarr_down);
-    let air_date = dates::moment(&episode.air_date).map(|time| dates::written(time, Form::Short));
     rsx! {
         div { class: "history-episode",
             div { class: "history-episode-number", {episode.label()} }
             div { class: "history-episode-title",
                 {episode.name()}
-                if let Some(date) = air_date {
-                    span { class: "history-episode-airdate", " · {date}" }
-                }
             }
             div { class: "history-episode-langs",
                 if let Some(badge) = episode.sonarr_badge(is_sonarr_down) {
@@ -290,7 +285,10 @@ fn EpisodeOptions(
                         }
                         Ok(_) => app.inform("Episode is already in the queue"),
                     }
-                    onadded.call(());
+                    // The user may have closed the dialog in the meantime.
+                    if dubs.try_peek().is_ok() {
+                        onadded.call(());
+                    }
                     suggestion::check(app).await;
                 });
             };

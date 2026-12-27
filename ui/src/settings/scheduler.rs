@@ -3,7 +3,7 @@
 use dioxus::prelude::*;
 use serde_json::{json, Value};
 
-use super::page::{frame, row, say_what_is_wrong};
+use super::page::{frame, row, say_what_is_wrong, RESETS};
 use crate::app::{use_app, App};
 use crate::browser::{self, run, use_work};
 use crate::dates::{self, Form};
@@ -23,7 +23,10 @@ pub async fn reset(app: App) {
 async fn save(app: App, changes: Value) {
     match http::post("/api/v1/scheduler/settings", changes).await {
         Ok(_) => app.succeed("Scheduler settings saved"),
-        Err(failure) => app.fail_because("Scheduler settings were not saved", failure),
+        Err(failure) => {
+            app.fail_because("Scheduler settings were not saved", failure);
+            *RESETS.write() += 1;
+        }
     }
     schedule::load(app).await;
 }
@@ -60,13 +63,8 @@ pub fn Scheduler() -> Element {
 }
 
 fn choices(app: App, status: &Status) -> Element {
-    // The server wants the interval with every change.
     let interval = status.interval_minutes;
-    let change = move |name: &str, value: Value| {
-        let mut changes = json!({"intervalMinutes": interval});
-        changes[name] = value;
-        run(save(app, changes));
-    };
+    let change = move |name: &str, value: Value| run(save(app, json!({name: value})));
     let switch = |label: &str, name: &'static str, is_on: bool| {
         rsx! {
             Switch {
@@ -133,7 +131,7 @@ fn choices(app: App, status: &Status) -> Element {
         {row(
             "Audio (Dub) for New Shows",
             "The spoken language a new show must premiere in, for example English for English dubs \
-             or Japanese for the original audio. Hold Ctrl or Cmd to choose more than one.",
+             or Japanese for the original audio. You can choose more than one.",
             languages("Audio (Dub) for New Shows", "autoAddLanguages", &status.auto_add_languages),
         )}
         {row(

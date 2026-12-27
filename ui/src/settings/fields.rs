@@ -134,7 +134,7 @@ const fn special(label: &'static str, detail: &'static str, special: Special) ->
     row(label, detail, Field::Special(special))
 }
 
-const SEVERAL: &str = "Hold Ctrl or Cmd to choose more than one";
+const SEVERAL: &str = "You can choose more than one";
 const NO_LANGUAGE: Choices = &[("none", "None")];
 const YES_OR_NO_BORDER: Choices = &[
     ("DontAdd", "Don't Add"),

@@ -188,10 +188,9 @@ async fn save_copy(app: App, id: String) {
             .headers()
             .get("Content-Disposition")
             .unwrap_or_default();
-        let content = answer.binary().await.map_err(|error| error.to_string())?;
-        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(content.as_slice()));
-        web_sys::Blob::new_with_u8_array_sequence(&parts)
-            .and_then(|blob| browser::save_file(&blob, &file_name(&header)))
+        let content = http::blob(answer).await;
+        content
+            .and_then(|content| browser::save_file(&content, &file_name(&header)))
             .map_err(|_| "the browser refused the file".to_owned())
     };
     if let Err(reason) = saved.await {

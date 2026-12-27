@@ -98,8 +98,7 @@ pub fn OverridesDialog(of: OverridesOf) -> Element {
                 }
             }
             div { class: "hint",
-                "Empty language lists inherit defaults. Hold Ctrl or Command to select multiple \
-                 languages."
+                "Empty language lists inherit defaults. You can choose several languages."
             }
         }
     }

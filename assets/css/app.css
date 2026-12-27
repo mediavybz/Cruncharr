@@ -992,7 +992,6 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
 .history-episode { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto auto 20px; align-items: center; gap: 12px; min-height: 48px; padding: 5px 16px 5px 14px; border-top: 1px solid var(--border-color); }
 .history-episode-number { font-weight: 600; font-size: var(--text-sm); color: var(--text-secondary); }
 .history-episode-title { font-size: var(--text-sm); }
-.history-episode-airdate { color: var(--text-muted); }
 .history-episode-langs { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
 .history-episode-actions { display: flex; gap: 2px; }
 .history-episode .tooltip-container { order: 1; } /* last, so the state icons line up down the list */

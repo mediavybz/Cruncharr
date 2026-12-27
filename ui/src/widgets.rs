@@ -1,6 +1,9 @@
 //! Parts that several pages use.
 
 use dioxus::prelude::*;
+use dioxus::web::WebEventExt;
+use wasm_bindgen::JsCast;
+use web_sys::{HtmlOptionElement, HtmlSelectElement};
 
 use crate::browser;
 use crate::http;
@@ -98,10 +101,8 @@ pub fn ProtectedPicture(source: String, onbroken: EventHandler) -> Element {
 
 async fn load_picture(source: &str) -> Option<String> {
     let answer = http::fetch(source).await.ok()?;
-    let content = answer.binary().await.ok()?;
-    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(content.as_slice()));
-    let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).ok()?;
-    web_sys::Url::create_object_url_with_blob(&blob).ok()
+    let picture = http::blob(answer).await.ok()?;
+    web_sys::Url::create_object_url_with_blob(&picture).ok()
 }
 
 fn forget_picture(address: Option<&str>) {
@@ -180,6 +181,7 @@ pub fn IconButton(
     }
 }
 
+/// Shows what is chosen, and only follows a click once the page takes it over.
 #[component]
 pub fn Switch(
     label: String,
@@ -197,7 +199,11 @@ pub fn Switch(
                 "aria-label": is_label_hidden.then(|| label.clone()),
                 checked: is_on,
                 disabled,
-                onchange: move |event| onchange.call(event.checked()),
+                onchange: move |event| {
+                    let is_wanted = event.checked();
+                    browser::check(&event, is_on);
+                    onchange.call(is_wanted);
+                },
             }
             span { class: "toggle-slider" }
             if !is_label_hidden {
@@ -224,6 +230,12 @@ pub fn LanguageList(
             id: (!id.is_empty()).then_some(id),
             "aria-label": label,
             multiple: true,
+            onmousedown: move |event| {
+                if let Some(languages) = toggle_clicked(&event) {
+                    event.prevent_default();
+                    onchange.call(languages);
+                }
+            },
             onchange: move |event| {
                 let texts = event.values().into_iter().filter_map(|(_, value)| match value {
                     FormValue::Text(code) => Some(code),
@@ -239,6 +251,19 @@ pub fn LanguageList(
             }
         }
     }
+}
+
+/// Chooses the language below the pointer or takes it out. On its own, the browser would take out all
+/// others with a plain click. Returns what is chosen then.
+fn toggle_clicked(event: &MouseEvent) -> Option<Vec<String>> {
+    let event = event.data().try_as_web_event()?;
+    let option: HtmlOptionElement = event.target()?.dyn_into().ok()?;
+    let list: HtmlSelectElement = option.closest("select").ok()??.dyn_into().ok()?;
+    option.set_selected(!option.selected());
+    let chosen = list.selected_options();
+    let chosen = (0..chosen.length()).filter_map(|place| chosen.item(place));
+    let options = chosen.filter_map(|option| option.dyn_into::<HtmlOptionElement>().ok());
+    Some(options.map(|option| option.value()).collect())
 }
 
 /// The card of a show in every grid, so pictures, badges and text line up everywhere.

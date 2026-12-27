@@ -57,8 +57,6 @@ pub struct Episode {
     pub special_episode: bool,
     #[serde(rename = "thumbnailImageUrl")]
     pub picture: String,
-    #[serde(rename = "episodeCrPremiumAirDate")]
-    pub air_date: String,
     /// A download was completed once. The file may be gone since.
     was_downloaded: bool,
     has_local_artifact: bool,
@@ -79,11 +77,6 @@ pub struct Episode {
     available_dubs: Vec<String>,
     #[serde(rename = "availableSoftSubs")]
     available_subs: Vec<String>,
-    /// What the download was asked for, if that was not what the settings say.
-    #[serde(rename = "requestedDubLang")]
-    requested_dubs: Option<Vec<String>>,
-    #[serde(rename = "requestedSoftSubs")]
-    requested_subs: Option<Vec<String>>,
 }
 
 /// Settings of a show or season. Empty ones leave the choice to the level above.
@@ -181,14 +174,16 @@ impl Episode {
             let is_missing = |code: &&String| offered.contains(code) && !there.contains(code);
             wanted.iter().filter(is_missing).cloned().collect()
         };
-        let dubs = self.requested_dubs.as_ref().unwrap_or(&rules.dubs);
-        let subs = self.requested_subs.as_ref().unwrap_or(&rules.subs);
         let mut all = missing(
-            dubs,
+            &rules.dubs,
             &plain_dubs(&self.available_dubs),
             &self.downloaded_dubs(),
         );
-        all.extend(missing(subs, &self.available_subs, &self.downloaded_subs));
+        all.extend(missing(
+            &rules.subs,
+            &self.available_subs,
+            &self.downloaded_subs,
+        ));
         all
     }
 

@@ -149,7 +149,7 @@ impl Episode {
         } else {
             &self.number
         };
-        if self.special_episode && !self.sonarr_season_episode_text.is_empty() {
+        if self.special_episode && !self.sonarr_episode_id.is_empty() {
             return format!("{} · CR {number}", self.sonarr_season_episode_text);
         }
         number.to_owned()
@@ -172,35 +172,33 @@ impl Episode {
         self.has_completed_artifact
     }
 
-    /// The languages that were asked for and are offered, but not in the file.
-    fn missing_languages(&self, rules: &Rules) -> Vec<String> {
+    /// Whether the languages in the file are known. Those of a file that only Sonarr has are not.
+    fn knows_languages(&self) -> bool {
+        self.was_downloaded && !(self.downloaded_dubs.is_empty() && self.downloaded_subs.is_empty())
+    }
+
+    /// The dubs and the subtitles that were asked for and are offered, but not in the file.
+    fn missing_languages(&self, rules: &Rules) -> [Vec<String>; 2] {
+        if !self.knows_languages() {
+            return Default::default();
+        }
         let missing = |wanted: &[String], offered: &[String], there: &[String]| -> Vec<String> {
             let is_missing = |code: &&String| offered.contains(code) && !there.contains(code);
             wanted.iter().filter(is_missing).cloned().collect()
         };
-        let mut all = missing(
-            &rules.dubs,
-            &plain_dubs(&self.available_dubs),
-            &self.downloaded_dubs(),
-        );
-        all.extend(missing(
-            &rules.subs,
-            &self.available_subs,
-            &self.downloaded_subs,
-        ));
-        all
+        let offered_dubs = plain_dubs(&self.available_dubs);
+        [
+            missing(&rules.dubs, &offered_dubs, &self.downloaded_dubs()),
+            missing(&rules.subs, &self.available_subs, &self.downloaded_subs),
+        ]
     }
 
     pub fn state(&self, rules: &Rules) -> State {
         if !self.is_there(rules) {
             return State::Missing;
         }
-        let has_languages = !self.downloaded_dubs.is_empty() || !self.downloaded_subs.is_empty();
-        let is_partial = rules.checks_languages
-            && self.was_downloaded
-            && has_languages
-            && !self.missing_languages(rules).is_empty();
-        if is_partial {
+        let lacks_languages = || !self.missing_languages(rules).concat().is_empty();
+        if rules.checks_languages && lacks_languages() {
             State::Partial
         } else {
             State::Complete
@@ -222,11 +220,13 @@ impl Episode {
         if !self.has_completed_artifact {
             return one("Not downloaded");
         }
+        let [missing_dubs, missing_subs] = self.missing_languages(rules);
         let parts = [
             ("Downloaded dubs", self.downloaded_dubs()),
             ("Downloaded subs", self.downloaded_subs.clone()),
             ("Available subs", self.available_subs.clone()),
-            ("Available but missing", self.missing_languages(rules)),
+            ("Dubs available but missing", missing_dubs),
+            ("Subs available but missing", missing_subs),
         ];
         let given = parts.iter().filter(|(_, languages)| !languages.is_empty());
         let lines: Vec<_> = given
@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(file.state(&rules()), State::Partial);
         assert_eq!(
             file.details(&rules(), false).last().unwrap(),
-            "Available but missing: en-US"
+            "Dubs available but missing: en-US"
         );
         assert_eq!(
             file.state(&Rules {
@@ -509,6 +509,16 @@ mod tests {
             State::Complete,
             "Crunchyroll never had this dub"
         );
+    }
+
+    #[test]
+    fn nothing_is_said_to_be_missing_from_a_file_that_only_sonarr_knows() {
+        let file = episode(json!({
+            "sonarrHasFile": true, "hasCompletedArtifact": true,
+            "availableDubLang": ["ja-JP", "en-US*"], "availableSoftSubs": ["en-US"],
+        }));
+        assert_eq!(file.state(&rules()), State::Complete);
+        assert_eq!(file.details(&rules(), false), ["Available subs: en-US"]);
     }
 
     #[test]
@@ -589,9 +599,14 @@ mod tests {
     #[test]
     fn specials_show_their_number_in_sonarr() {
         let special = json!({
-            "episode": "SP1", "specialEpisode": true, "sonarrSeasonEpisodeText": "S00E03",
+            "episode": "SP1", "specialEpisode": true, "sonarrEpisodeId": "7",
+            "sonarrSeasonEpisodeText": "S00E03",
         });
         assert_eq!(episode(special).label(), "S00E03 · CR SP1");
+        let unknown = json!({
+            "episode": "6.5", "specialEpisode": true, "sonarrSeasonEpisodeText": "SE",
+        });
+        assert_eq!(episode(unknown).label(), "6.5");
         assert_eq!(episode(json!({"episode": "3"})).label(), "3");
         assert_eq!(episode(json!({})).label(), "?");
     }

@@ -151,12 +151,3 @@ pub struct EpisodeVersion {
     #[serde(skip_serializing_if = "is_none")]
     pub roles: Option<Vec<String>>,
 }
-
-impl EpisodeVersion {
-    /// Whether a narrator describes the picture. Such a version is never the dub that is meant by
-    /// a language.
-    pub fn is_description(&self) -> bool {
-        let mut roles = self.roles.iter().flatten();
-        roles.any(|role| role.eq_ignore_ascii_case("description"))
-    }
-}

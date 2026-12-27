@@ -144,7 +144,8 @@ public class TrackLoader
 
                 foreach (var dub in extraDubs)
                 {
-                    var dubVersion = FindDubVersion(episode, dub);
+                    var dubVersion = episode.Versions!.FirstOrDefault(v =>
+                        string.Equals(v.AudioLocale, dub, StringComparison.OrdinalIgnoreCase));
                     if (dubVersion == null) continue;
 
                     var dubGuid = dubVersion.Guid;
@@ -303,7 +304,8 @@ public class TrackLoader
 
                 foreach (var dub in selectedDubs)
                 {
-                    var dubVersion = FindDubVersion(episode, dub);
+                    var dubVersion = episode.Versions!.FirstOrDefault(v =>
+                        string.Equals(v.AudioLocale, dub, StringComparison.OrdinalIgnoreCase));
 
                     if (dubVersion == null) continue;
 
@@ -452,14 +454,8 @@ public class TrackLoader
         !config.Download.NoAudio && episode.SelectedDubs is { Count: > 1 } && episode.Versions is { Count: > 1 };
 
     internal static EpisodeVersion? FindAudioDescriptionVersion(EpisodeInfo episode) =>
-        episode.Versions?.FirstOrDefault(IsAudioDescription);
-
-    private static EpisodeVersion? FindDubVersion(EpisodeInfo episode, string locale) =>
         episode.Versions?.FirstOrDefault(version =>
-            !IsAudioDescription(version) && string.Equals(version.AudioLocale, locale, StringComparison.OrdinalIgnoreCase));
-
-    private static bool IsAudioDescription(EpisodeVersion version) =>
-        version.Roles?.Any(role => string.Equals(role, "description", StringComparison.OrdinalIgnoreCase)) == true;
+            version.Roles?.Any(role => string.Equals(role, "description", StringComparison.OrdinalIgnoreCase)) == true);
 
     internal static bool IsAudioDescriptionFile(string path)
     {

@@ -250,7 +250,6 @@ pub fn choose_version(episode: &mut Episode, settings: &Download) -> String {
 
 fn version<'a>(episode: &'a Episode, settings: &Download) -> Option<&'a EpisodeVersion> {
     let versions = episode.versions.as_deref().unwrap_or_default();
-    let mut dubs = versions.iter().filter(|version| !version.is_description());
     let mut wanted = chosen(&episode.selected_dubs);
     if wanted.is_empty() {
         wanted = distinct(&settings.dub_languages);
@@ -262,15 +261,13 @@ fn version<'a>(episode: &'a Episode, settings: &Download) -> Option<&'a EpisodeV
         .or_else(|| wanted.iter().find_map(|dub| version_in(versions, dub)))
         .or(own)
         .or_else(|| version_in(versions, &settings.default_audio))
-        .or_else(|| dubs.clone().find(|version| version.original))
-        .or_else(|| dubs.next())
+        .or_else(|| versions.iter().find(|version| version.original))
+        .or_else(|| versions.first())
 }
 
 fn version_in<'a>(versions: &'a [EpisodeVersion], locale: &str) -> Option<&'a EpisodeVersion> {
     let mut versions = versions.iter();
-    versions.find(|version| {
-        !version.is_description() && version.audio_locale.eq_ignore_ascii_case(locale)
-    })
+    versions.find(|version| version.audio_locale.eq_ignore_ascii_case(locale))
 }
 
 /// Some lists give ids such as `episode:GEXAMPLE1`.
@@ -482,31 +479,23 @@ mod tests {
         assert_eq!(choose_version(&mut plain, &first), "E1");
     }
 
+    /// Crunchyroll marks each version that can also be heard with a narrator as `description`,
+    /// which is most of the English dubs. It is the dub nevertheless.
     #[test]
-    fn a_described_version_is_not_taken_for_a_dub() {
-        let described = |locale: &str| EpisodeVersion {
-            guid: "described".into(),
-            roles: Some(list(&["description"])),
-            ..version(locale, false)
-        };
-        let mut several = episode(&["ja-JP", "en-US"]);
-        let versions = several.versions.as_mut().unwrap();
-        versions.insert(0, described("en-US"));
-        versions.push(described("de-DE"));
-        let further = |dubs: &[&str]| {
-            let mut episode = several.clone();
-            episode.selected_dubs = Some(list(dubs));
-            episode.audio_locale = "ja-JP".into();
-            further_dubs(&episode, &settings(&[], &[]))
-        };
-        assert_eq!(further(&["ja-JP", "en-US", "de-DE"]), ["en-US"]);
-
-        let mut chosen = |dubs: &[&str]| {
-            several.selected_dubs = Some(list(dubs));
-            choose_version(&mut several.clone(), &settings(&[], &[]))
-        };
-        assert_eq!(chosen(&["en-US"]), "en-US");
-        assert_eq!(chosen(&["de-DE"]), "ja-JP");
+    fn a_version_that_also_has_a_narrator_is_taken_like_any_other() {
+        let mut both = episode(&["en-US"]);
+        let roles = [["description", "main"], ["description", "dub"]];
+        for (version, roles) in both.versions.iter_mut().flatten().zip(roles) {
+            version.roles = Some(list(&roles));
+        }
+        both.audio_locale = "ja-JP".into();
+        let settings = settings(&["en-US"], &[]);
+        assert_eq!(choose_version(&mut both.clone(), &settings), "en-US");
+        both.selected_dubs = None;
+        assert_eq!(choose_version(&mut both.clone(), &settings), "en-US");
+        both.selected_dubs = Some(list(&["ja-JP", "en-US"]));
+        assert_eq!(choose_version(&mut both.clone(), &settings), "ja-JP");
+        assert_eq!(further_dubs(&both, &settings), ["en-US"]);
     }
 
     #[test]

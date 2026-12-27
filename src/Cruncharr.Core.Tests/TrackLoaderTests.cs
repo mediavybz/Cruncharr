@@ -92,9 +92,8 @@ public sealed class TrackLoaderTests : IDisposable
             Versions =
             [
                 new EpisodeVersion { AudioLocale = "en-US", Guid = "episode:DUB" },
-                new EpisodeVersion { AudioLocale = "en-US", Guid = "episode:SPOKEN", Roles = ["description"] },
-                new EpisodeVersion { AudioLocale = "ja-JP", Guid = "episode:ORIGINAL-SPOKEN", Roles = ["description"] },
-                new EpisodeVersion { AudioLocale = "ja-JP", Guid = "episode:ORIGINAL", Original = true }
+                new EpisodeVersion { AudioLocale = "ja-JP", Guid = "episode:ORIGINAL", Original = true },
+                new EpisodeVersion { AudioLocale = "en-US", Guid = "episode:SPOKEN", Roles = ["description"] }
             ]
         };
         using var http = new HttpClientWrapper(_config, transport: _service);

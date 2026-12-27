@@ -557,7 +557,7 @@ dependencies = [
 
 [[package]]
 name = "cruncharr"
-version = "2.0.0-beta.2"
+version = "2.0.0-beta.3"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -589,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "cruncharr-ui"
-version = "2.0.0-beta.2"
+version = "2.0.0-beta.3"
 dependencies = [
  "dioxus",
  "futures-channel",

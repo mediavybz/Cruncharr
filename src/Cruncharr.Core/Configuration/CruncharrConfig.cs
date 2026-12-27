@@ -68,9 +68,6 @@ public class DownloadConfig
     [YamlMember(Alias = "download_methode_new", ApplyNamingConventions = false)]
     public bool DownloadMethodeNew { get; set; } = false;
 
-    [YamlMember(Alias = "download_speed_limit", ApplyNamingConventions = false)]
-    public int DownloadSpeedLimit { get; set; } = 0;
-
     [YamlMember(Alias = "download_speed_bits", ApplyNamingConventions = false)]
     public bool DownloadSpeedInBits { get; set; } = false;
 

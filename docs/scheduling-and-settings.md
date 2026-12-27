@@ -49,6 +49,8 @@ subscription does not enable the bulk operation.
 - **Stop When the Queue Is Finished** ends Cruncharr once, after the last download and
   after Sonarr has imported the files (it waits up to 15 minutes for that), and switches
   itself off. A container with a restart policy such as `unless-stopped` starts again.
+- **Download Speed Limit** is for all downloads together. **Separate Limit for Each Download**
+  gives every download the whole limit instead. A change also applies to running downloads.
 - Proxy, FlareSolverr, stream endpoint, token location, and log-mode changes apply
   without restarting. Webhook tests use the configured method, headers and body.
 - History enable/disable also controls completed-download recording. Background

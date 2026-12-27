@@ -3,6 +3,7 @@ using Cruncharr.Core.Configuration;
 using Cruncharr.Core.Models;
 using Cruncharr.Core.Services;
 using Cruncharr.Core.Utils;
+using Cruncharr.Core.Utils.HLS;
 using Cruncharr.Fetcher;
 using Microsoft.Extensions.Logging;
 using YamlDotNet.Serialization;
@@ -18,12 +19,13 @@ var channel = new Channel(Console.In, output);
 
 try
 {
-    var order = await channel.ReadAsync<Order>(CancellationToken.None);
+    var order = await channel.ReadAsync<Order>();
     var config = SettingsFor(order);
     using var http = new HttpClientWrapper(config);
     var loader = new TrackLoader(new BorrowedSession(channel), http, new ServiceLog(log))
     {
-        VideoChosen = (width, height) => channel.Write(new { Video = new { Width = width, Height = height } })
+        VideoChosen = (width, height) => channel.Write(new { Video = new { Width = width, Height = height } }),
+        Paced = bytes => channel.AskAsync<Pace>(new { Received = bytes })
     };
     var tracks = await loader.LoadAsync(EpisodeFor(order), order.VersionId, order.Folder, config, new Steps(channel));
     channel.Write(new { Tracks = Described(tracks) });

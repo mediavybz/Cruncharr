@@ -1,8 +1,11 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using Cruncharr.Core.Configuration;
 using Cruncharr.Core.Models;
 using Cruncharr.Core.Services;
 using Cruncharr.Core.Utils;
+using Cruncharr.Core.Utils.HLS;
 
 namespace Cruncharr.Core.Tests;
 
@@ -96,6 +99,29 @@ public sealed class TrackLoaderTests : IDisposable
     }
 
     [Fact]
+    public async Task EveryConnectionKeepsToThePaceItIsTold()
+    {
+        var received = new ConcurrentBag<int>();
+        var sinceLast = new Stopwatch();
+        Task<Pace> Paced(int bytes, int limit)
+        {
+            received.Add(bytes);
+            sinceLast.Restart();
+            return Task.FromResult(new Pace(limit, bytes > 0 ? 0.2 : 0));
+        }
+
+        var tracks = await Load(["en-US"], [], paced: bytes => Paced(bytes, 1));
+        Assert.True(sinceLast.ElapsedMilliseconds >= 190, "it did not wait");
+        Assert.Equal("video of DUB", Content(tracks.Videos[0].Path));
+        string[] files = [tracks.Videos[0].Path, tracks.Audio[0].Path];
+        Assert.Equal(files.Sum(file => new FileInfo(file).Length), received.Sum());
+
+        received.Clear();
+        await Load(["en-US"], [], paced: bytes => Paced(bytes, 0));
+        Assert.Equal(0, received.Sum());
+    }
+
+    [Fact]
     public async Task ARefusalSaysWhetherAnotherAttemptMakesSense()
     {
         _service.Refusal = """{"error":"Account maturity rating is lower than video rating"}""";
@@ -107,7 +133,7 @@ public sealed class TrackLoaderTests : IDisposable
         Assert.True(DownloadException.MayWorkLater(error));
     }
 
-    private async Task<LoadedTracks> Load(List<string> dubs, List<string> subtitles, Action<int, int>? videoChosen = null)
+    private async Task<LoadedTracks> Load(List<string> dubs, List<string> subtitles, Action<int, int>? videoChosen = null, Func<int, Task<Pace>>? paced = null)
     {
         var episode = new EpisodeInfo
         {
@@ -122,7 +148,11 @@ public sealed class TrackLoaderTests : IDisposable
             ]
         };
         using var http = new HttpClientWrapper(_config, transport: _service);
-        var loader = new TrackLoader(new FakeSession("token"), http) { VideoChosen = videoChosen };
+        var loader = new TrackLoader(new FakeSession("token"), http)
+        {
+            VideoChosen = videoChosen,
+            Paced = paced ?? (_ => Task.FromResult(Pace.Unlimited))
+        };
         return await loader.LoadAsync(episode, "DUB", _folder.FullName, _config, null, TestContext.Current.CancellationToken);
     }
 

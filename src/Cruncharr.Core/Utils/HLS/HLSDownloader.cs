@@ -19,6 +19,9 @@ public class HlsDownloader
     private readonly bool _isAudio;
     private readonly bool _newDownloadMethod;
 
+    /// <summary>Hears how many bytes were received, and tells how to go on.</summary>
+    public Func<int, Task<Pace>> Paced { get; init; } = _ => Task.FromResult(Pace.Unlimited);
+
     public HlsDownloader(HlsOptions options, bool isVideo, bool isAudio, bool newDownloadMethod, HttpClient httpClient, CruncharrConfig? config = null, IProgress<DownloadProgress>? progress = null, CancellationToken cancellationToken = default)
     {
         if (options == null || options.M3U8Json == null || options.M3U8Json.Segments == null)
@@ -835,15 +838,22 @@ public class HlsDownloader
     {
         using (var memoryStream = new MemoryStream())
         using (var contentStream = await content.ReadAsStreamAsync(stalled.Token))
-        using (var throttledStream = new ThrottledStream(contentStream, _config?.Download.DownloadSpeedLimit ?? 0))
         {
-            byte[] buffer = new byte[8192];
+            byte[] buffer = new byte[64 * 1024];
+            var pace = await Paced(0);
             int bytesRead;
-            while ((bytesRead = await throttledStream.ReadAsync(buffer.AsMemory(0, buffer.Length), stalled.Token)) > 0)
+            while ((bytesRead = await contentStream.ReadAsync(buffer.AsMemory(0, pace.Portion(buffer.Length)), stalled.Token)) > 0)
             {
+                await memoryStream.WriteAsync(buffer.AsMemory(0, bytesRead), stalled.Token);
+                if (pace.LimitKbPerSecond > 0)
+                {
+                    // Waiting for the speed limit does not mean that the connection has stalled.
+                    stalled.CancelAfter(Timeout.InfiniteTimeSpan);
+                    pace = await Paced(bytesRead);
+                    await Task.Delay(TimeSpan.FromSeconds(pace.WaitSeconds), stalled.Token);
+                }
                 // Slow parts are fine; only a connection that stops delivering is abandoned.
                 stalled.CancelAfter(idleTimeout);
-                await memoryStream.WriteAsync(buffer.AsMemory(0, bytesRead), stalled.Token);
             }
 
             return memoryStream.ToArray();

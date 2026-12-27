@@ -4,7 +4,8 @@
 
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -20,6 +21,15 @@ pub struct FetchProgram {
     program: PathBuf,
     config: Arc<ConfigStore>,
     session: Arc<Session>,
+    /// For all downloads together.
+    pacer: Pacer,
+}
+
+/// Spreads what is received evenly over time.
+#[derive(Default)]
+struct Pacer {
+    /// When everything that was received so far would have arrived at the allowed speed.
+    free: Mutex<Option<Instant>>,
 }
 
 /// What the program says. Every line has exactly one of these.
@@ -29,6 +39,8 @@ enum Message {
     Step(Step),
     Video(Probe),
     NeedsToken(serde::de::IgnoredAny),
+    /// So many bytes came in on one connection, which waits to hear how to go on.
+    Received(u32),
     Tracks(Tracks),
     Failed(Failed),
 }
@@ -46,6 +58,7 @@ impl FetchProgram {
             program,
             config,
             session,
+            pacer: Pacer::default(),
         })
     }
 
@@ -101,6 +114,7 @@ impl FetchProgram {
         chosen: &UnboundedSender<Probe>,
     ) -> std::io::Result<Result<Tracks, Failed>> {
         send(&mut input, &order).await?;
+        let own_pacer = Pacer::default();
         let mut lines = output.lines();
         while let Some(line) = lines.next_line().await? {
             match serde_json::from_str(&line)? {
@@ -108,6 +122,9 @@ impl FetchProgram {
                 // Nobody listens once the download is stopped.
                 Message::Video(probe) => _ = chosen.send(probe),
                 Message::NeedsToken(_) => send(&mut input, &self.access().await).await?,
+                Message::Received(bytes) => {
+                    send(&mut input, &self.pace(bytes, &own_pacer)).await?;
+                }
                 Message::Tracks(tracks) => return Ok(Ok(tracks)),
                 Message::Failed(failed) => return Ok(Err(failed)),
             }
@@ -125,6 +142,34 @@ impl FetchProgram {
             }),
             None => json!({}),
         }
+    }
+
+    /// Reads the settings each time, so that a changed limit also applies to running downloads.
+    fn pace(&self, bytes: u32, own_pacer: &Pacer) -> Value {
+        let settings = &self.config.get().download;
+        let limit = settings.download_speed_limit;
+        let pacer = match settings.download_speed_limit_per_download {
+            true => own_pacer,
+            false => &self.pacer,
+        };
+        let wait = match limit {
+            1.. => pacer.reserve(bytes, limit, Instant::now()),
+            _ => Duration::ZERO,
+        };
+        json!({"limitKbPerSecond": limit, "waitSeconds": wait.as_secs_f64()})
+    }
+}
+
+impl Pacer {
+    /// How long to wait after receiving these bytes to stay within the limit.
+    fn reserve(&self, bytes: u32, limit_kb: i32, now: Instant) -> Duration {
+        let mut free = self.free.lock().unwrap();
+        // Time that was not used is not made up for.
+        let start = free.map_or(now, |free| free.max(now));
+        let end =
+            start + Duration::from_secs_f64(f64::from(bytes) / (f64::from(limit_kb) * 1024.0));
+        *free = Some(end);
+        end - now
     }
 }
 
@@ -172,6 +217,7 @@ mod tests {
             program: PathBuf::new(),
             config: service.config.clone(),
             session: service.session(),
+            pacer: Pacer::default(),
         }
     }
 
@@ -224,6 +270,7 @@ mod tests {
             &service,
             &[
                 r#"{"needsToken":true}"#,
+                r#"{"received":0}"#,
                 r#"{"video":{"width":1920,"height":816}}"#,
                 r#"{"step":{"percent":40.5,"doing":"Loading","bytesPerSecond":1000,"secondsLeft":3.5}}"#,
                 r#"{"tracks":{"videos":[],"audio":[{"path":"a.m4a","locale":"ja-JP","isDescription":true}],"subtitles":[{"locale":"en-US","address":"https://x","format":"ass","isClosedCaption":false,"audioLocale":null}]}}"#,
@@ -247,12 +294,47 @@ mod tests {
         assert_eq!(sent[1]["accountId"], "acct");
         assert!(sent[1]["accessToken"].is_string());
         assert!(sent[1]["endpoint"].is_string());
+        assert_eq!(sent[2], json!({"limitKbPerSecond": 0, "waitSeconds": 0.0}));
     }
 
     #[tokio::test]
     async fn without_a_sign_in_the_program_is_told_so() {
         let (_, _, sent) = talk(&service(), &[r#"{"needsToken":true}"#]).await;
         assert_eq!(sent[1], json!({}));
+    }
+
+    #[tokio::test]
+    async fn the_speed_limit_is_for_all_downloads_or_for_each() {
+        let service = service();
+        let program = program(&service);
+        let (first, second) = (Pacer::default(), Pacer::default());
+        let change = |limit, per_download| {
+            let change = |config: &mut Config| {
+                config.download.download_speed_limit = limit;
+                config.download.download_speed_limit_per_download = per_download;
+                Ok(())
+            };
+            service.config.update(change).unwrap();
+        };
+        let wait = |own| {
+            let wait = program.pace(100 * 1024, own)["waitSeconds"].as_f64();
+            wait.unwrap().round() as i32
+        };
+        assert_eq!((wait(&first), wait(&second)), (0, 0), "no limit");
+        change(10, false);
+        assert_eq!((wait(&first), wait(&second)), (10, 20));
+        change(10, true);
+        assert_eq!((wait(&first), wait(&second)), (10, 10));
+        assert_eq!(program.pace(0, &second)["limitKbPerSecond"], 10);
+    }
+
+    #[test]
+    fn all_connections_together_stay_within_the_limit() {
+        let (pacer, now) = (Pacer::default(), Instant::now());
+        let wait = |now| pacer.reserve(100 * 1024, 100, now).as_secs_f64().round();
+        assert_eq!([wait(now), wait(now), wait(now)], [1.0, 2.0, 3.0]);
+        let later = now + Duration::from_secs(60);
+        assert_eq!(wait(later), 1.0, "unused time is not made up for");
     }
 
     #[tokio::test]

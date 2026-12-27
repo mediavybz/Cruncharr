@@ -158,7 +158,10 @@ settings! {
         simultaneous_processing_jobs: i32 = 2,
         download_methode_new: bool = false,
         download_only_with_all_selected_dubsub: bool = false,
+        /// Kilobytes per second, or 0 for no limit.
         download_speed_limit: i32 = 0,
+        /// Gives every download the whole limit, instead of all of them together.
+        download_speed_limit_per_download: bool = false,
         download_speed_bits: bool = false,
         retry_attempts: i32 = 5,
         retry_delay: i32 = 5,

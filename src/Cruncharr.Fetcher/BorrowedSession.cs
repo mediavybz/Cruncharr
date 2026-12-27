@@ -11,33 +11,22 @@ internal sealed record Access(string? AccessToken, string? AccountId, string End
 /// </summary>
 internal sealed class BorrowedSession(Channel channel) : ICrunchyrollSession
 {
-    private readonly SemaphoreSlim _asking = new(1, 1);
-
     public CrToken? Token { get; private set; }
     public string? SessionError { get; private set; }
     public CrAuthSettings StreamEndpoint { get; private set; } = new();
 
     public async Task<bool> RefreshTokenAsync(bool useBetaApi, CancellationToken cancellationToken = default)
     {
-        await _asking.WaitAsync(cancellationToken);
-        try
+        var access = await channel.AskAsync<Access>(new { NeedsToken = true });
+        if (string.IsNullOrEmpty(access.AccessToken))
         {
-            channel.Write(new { NeedsToken = true });
-            var access = await channel.ReadAsync<Access>(cancellationToken);
-            if (string.IsNullOrEmpty(access.AccessToken))
-            {
-                SessionError = "Cruncharr has no usable sign-in right now";
-                Token = null;
-                return false;
-            }
-            SessionError = null;
-            Token = new CrToken { access_token = access.AccessToken, account_id = access.AccountId };
-            StreamEndpoint = new CrAuthSettings { Endpoint = access.Endpoint, UserAgent = access.UserAgent };
-            return true;
+            SessionError = "Cruncharr has no usable sign-in right now";
+            Token = null;
+            return false;
         }
-        finally
-        {
-            _asking.Release();
-        }
+        SessionError = null;
+        Token = new CrToken { access_token = access.AccessToken, account_id = access.AccountId };
+        StreamEndpoint = new CrAuthSettings { Endpoint = access.Endpoint, UserAgent = access.UserAgent };
+        return true;
     }
 }

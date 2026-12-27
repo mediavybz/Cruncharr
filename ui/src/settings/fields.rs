@@ -366,9 +366,14 @@ pub const DOWNLOAD: &[Section] = &[Section {
         ),
         number(
             "Download Speed Limit (KB/s)",
-            "For each download on its own. 0 = unlimited",
+            "For all downloads together. 0 = unlimited",
             "download.downloadSpeedLimit",
             0.0,
+        ),
+        switch(
+            "Separate Limit for Each Download",
+            "Every download may use the whole speed limit, so two at once can be twice as fast",
+            "download.downloadSpeedLimitPerDownload",
         ),
         switch(
             "Show Speed in Bits (Mbps)",

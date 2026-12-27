@@ -25,6 +25,9 @@ public class TrackLoader
     /// <summary>Hears the width and height of the video before it is loaded.</summary>
     public Action<int, int>? VideoChosen { get; init; }
 
+    /// <summary>Hears how many bytes were received, and tells how to go on.</summary>
+    public Func<int, Task<Pace>> Paced { get; init; } = _ => Task.FromResult(Pace.Unlimited);
+
     public TrackLoader(ICrunchyrollSession auth, HttpClientWrapper httpClient, ILogger<TrackLoader>? logger = null)
     {
         _auth = auth;
@@ -1296,7 +1299,8 @@ public class TrackLoader
                     FsRetryTime = config.Download.RetryDelay * 1000
                 },
                 true, false, config.Download.DownloadMethodeNew,
-                _httpClient.Client, config, progress, cancellationToken);
+                _httpClient.Client, config, progress, cancellationToken)
+            { Paced = Paced };
 
             _logger?.LogInformation("Downloading video stream to {Path}", videoOutput);
             var videoResult = await videoDownloader.Download();
@@ -1376,7 +1380,8 @@ public class TrackLoader
                         FsRetryTime = config.Download.RetryDelay * 1000
                     },
                     false, true, config.Download.DownloadMethodeNew,
-                    _httpClient.Client, config, progress, cancellationToken);
+                    _httpClient.Client, config, progress, cancellationToken)
+                { Paced = Paced };
 
                 _logger?.LogInformation("Downloading audio stream ({Lang}) to {Path}", lang, audioOutput);
                 var audioResult = await audioDownloader.Download();
@@ -1953,7 +1958,8 @@ public class TrackLoader
                             DownloadSpeedBytes = p.DownloadSpeedBytes
                         });
                     }
-                }), cancellationToken);
+                }), cancellationToken)
+            { Paced = Paced };
 
             return await downloader.Download();
         }

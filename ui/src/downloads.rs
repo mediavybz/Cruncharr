@@ -235,11 +235,16 @@ async fn turn(app: App, section: &str, name: &str, label: &str, is_on: bool) {
     change_setting(app, section, name, json!(is_on), format!("{label} {state}")).await;
 }
 
+const LIMIT_PER_DOWNLOAD: &str = "download.downloadSpeedLimitPerDownload";
+
 /// Kilobytes per second, or 0 for no limit.
 async fn limit_speed(app: App, limit: u32) {
     let done = match limit {
         0 => "Speed limit removed".to_owned(),
-        _ => format!("New downloads are limited to {limit} KB/s"),
+        _ if app.settings.peek().is_on(LIMIT_PER_DOWNLOAD) => {
+            format!("Each download is limited to {limit} KB/s")
+        }
+        _ => format!("All downloads together are limited to {limit} KB/s"),
     };
     change_setting(app, "download", "downloadSpeedLimit", json!(limit), done).await;
 }
@@ -330,7 +335,11 @@ fn Toolbar() -> Element {
             }
             label {
                 class: "speed-limit",
-                title: "For each download on its own, from the next one on. 0 = unlimited",
+                title: if settings.is_on(LIMIT_PER_DOWNLOAD) {
+                    "For each download on its own, as chosen in Settings. 0 = unlimited"
+                } else {
+                    "For all downloads together. Settings can give each its own limit. 0 = unlimited"
+                },
                 "Speed limit"
                 input {
                     r#type: "number",

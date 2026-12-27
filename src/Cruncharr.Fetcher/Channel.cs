@@ -17,10 +17,26 @@ internal sealed class Channel(TextReader input, TextWriter output)
         }
     };
     private readonly object _writing = new();
+    private readonly SemaphoreSlim _asking = new(1, 1);
 
-    public async Task<T> ReadAsync<T>(CancellationToken cancellationToken)
+    /// <summary>One question at a time, because the answers do not say what they belong to.</summary>
+    public async Task<T> AskAsync<T>(object question)
     {
-        var line = await input.ReadLineAsync(cancellationToken)
+        await _asking.WaitAsync();
+        try
+        {
+            Write(question);
+            return await ReadAsync<T>();
+        }
+        finally
+        {
+            _asking.Release();
+        }
+    }
+
+    public async Task<T> ReadAsync<T>()
+    {
+        var line = await input.ReadLineAsync()
             ?? throw new EndOfStreamException("Cruncharr has closed the connection.");
         return JsonConvert.DeserializeObject<T>(line, Format)
             ?? throw new InvalidDataException("Cruncharr sent an empty message.");

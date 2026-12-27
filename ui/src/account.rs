@@ -47,7 +47,10 @@ impl Account {
 
     /// The name of the account is often missing, the one of the profile never.
     pub fn short_name(&self) -> &str {
-        let profile = self.multi_profile.iter().find(|profile| profile.is_selected);
+        let profile = self
+            .multi_profile
+            .iter()
+            .find(|profile| profile.is_selected);
         profile
             .map(|profile| profile.profile_name.as_str())
             .filter(|name| !name.is_empty())
@@ -60,7 +63,10 @@ impl Account {
         if self.avatar.is_empty() || self.avatar.starts_with("http") {
             return self.avatar.clone();
         }
-        format!("https://static.crunchyroll.com/assets/avatar/170x170/{}", self.avatar)
+        format!(
+            "https://static.crunchyroll.com/assets/avatar/170x170/{}",
+            self.avatar
+        )
     }
 }
 
@@ -84,14 +90,25 @@ pub fn AccountPage() -> Element {
     let account = app.account.read();
     let is_failing = !account.is_authenticated && account.session_error.is_some();
     let (name, state) = if account.is_authenticated {
-        let state = if account.has_premium { "Premium" } else { "Free" };
+        let state = if account.has_premium {
+            "Premium"
+        } else {
+            "Free"
+        };
         (account.known_name().unwrap_or("User"), state)
     } else if is_failing {
-        (account.known_name().unwrap_or("Saved login"), "Login not refreshing - retrying")
+        (
+            account.known_name().unwrap_or("Saved login"),
+            "Login not refreshing - retrying",
+        )
     } else {
         ("Not logged in", "Anonymous mode")
     };
-    let picture = if account.is_authenticated { account.picture() } else { String::new() };
+    let picture = if account.is_authenticated {
+        account.picture()
+    } else {
+        String::new()
+    };
     rsx! {
         {title("Account", "Crunchyroll account details")}
         div { class: "account-container",
@@ -135,7 +152,11 @@ fn ProfileRow(profile: Profile) -> Element {
     let app = use_app();
     let first = profile.profile_name.chars().next();
     let initial = first.map_or("?".to_owned(), |letter| letter.to_uppercase().collect());
-    let name = if profile.profile_name.is_empty() { "Unknown" } else { &profile.profile_name };
+    let name = if profile.profile_name.is_empty() {
+        "Unknown"
+    } else {
+        &profile.profile_name
+    };
     rsx! {
         div { class: if profile.is_selected { "row-item selected" } else { "row-item" },
             div { class: "profile-initial", "{initial}" }
@@ -301,7 +322,9 @@ fn is_address(text: &str) -> bool {
         return false;
     };
     let is_plain = |text: &str| !text.is_empty() && !text.contains(['@', ' ', '\t']);
-    let named = host.rsplit_once('.').is_some_and(|(host, end)| !host.is_empty() && !end.is_empty());
+    let named = host
+        .rsplit_once('.')
+        .is_some_and(|(host, end)| !host.is_empty() && !end.is_empty());
     is_plain(name) && is_plain(host) && named
 }
 
@@ -326,11 +349,18 @@ mod tests {
 
     #[test]
     fn the_chip_shows_the_profile_then_the_account() {
-        let mut account = Account { username: "???".into(), ..Account::default() };
+        let mut account = Account {
+            username: "???".into(),
+            ..Account::default()
+        };
         assert_eq!(account.short_name(), "Account");
         account.username = "someone".into();
         assert_eq!(account.short_name(), "someone");
-        let profile = Profile { profile_name: "Kids".into(), is_selected: true, ..Profile::default() };
+        let profile = Profile {
+            profile_name: "Kids".into(),
+            is_selected: true,
+            ..Profile::default()
+        };
         account.multi_profile = vec![Profile::default(), profile];
         assert_eq!(account.short_name(), "Kids");
     }
@@ -338,7 +368,13 @@ mod tests {
     #[test]
     fn addresses_are_checked_before_they_are_sent() {
         assert!(is_address("someone@example.com"));
-        for text in ["someone", "@example.com", "some one@example.com", "a@b@c.d", "a@example"] {
+        for text in [
+            "someone",
+            "@example.com",
+            "some one@example.com",
+            "a@b@c.d",
+            "a@example",
+        ] {
             assert!(!is_address(text), "{text}");
         }
     }

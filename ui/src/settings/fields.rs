@@ -85,7 +85,11 @@ impl Field {
 }
 
 const fn row(label: &'static str, detail: &'static str, field: Field) -> Row {
-    Row { label, detail, field }
+    Row {
+        label,
+        detail,
+        field,
+    }
 }
 
 const fn switch(label: &'static str, detail: &'static str, path: &'static str) -> Row {
@@ -97,11 +101,33 @@ const fn text(label: &'static str, detail: &'static str, path: &'static str) -> 
 }
 
 const fn number(label: &'static str, detail: &'static str, path: &'static str, least: f64) -> Row {
-    row(label, detail, Field::Number(path, Range { least, most: None, step: None }))
+    row(
+        label,
+        detail,
+        Field::Number(
+            path,
+            Range {
+                least,
+                most: None,
+                step: None,
+            },
+        ),
+    )
 }
 
 const fn port(path: &'static str) -> Row {
-    row("Port", "", Field::Number(path, Range { least: 0.0, most: Some(65_535.0), step: None }))
+    row(
+        "Port",
+        "",
+        Field::Number(
+            path,
+            Range {
+                least: 0.0,
+                most: Some(65_535.0),
+                step: None,
+            },
+        ),
+    )
 }
 
 const fn special(label: &'static str, detail: &'static str, special: Special) -> Row {
@@ -262,7 +288,11 @@ pub const DOWNLOAD: &[Section] = &[Section {
     title: "Download Settings",
     detail: "Adjust download behavior",
     rows: &[
-        text("Output Directory", "Where downloads are saved", "download.outputDirectory"),
+        text(
+            "Output Directory",
+            "Where downloads are saved",
+            "download.outputDirectory",
+        ),
         switch(
             "Organize Into Folders",
             "Save as <output>/Series Title/Season NN/file (Sonarr/Plex layout) instead of all in \
@@ -288,7 +318,11 @@ pub const DOWNLOAD: &[Section] = &[Section {
              automatic (a quarter of available memory).",
             Field::Number(
                 "download.tempMemoryLimitGb",
-                Range { least: 0.0, most: Some(1024.0), step: Some("0.5") },
+                Range {
+                    least: 0.0,
+                    most: Some(1024.0),
+                    step: Some("0.5"),
+                },
             ),
         ),
         number(
@@ -319,11 +353,25 @@ pub const DOWNLOAD: &[Section] = &[Section {
             "",
             Field::Number(
                 "download.simultaneousDownloads",
-                Range { least: 1.0, most: Some(10.0), step: None },
+                Range {
+                    least: 1.0,
+                    most: Some(10.0),
+                    step: None,
+                },
             ),
         ),
-        number("Simultaneous Processing Jobs", "", "queue.simultaneousProcessingJobs", 1.0),
-        number("Download Speed Limit (KB/s)", "0 = unlimited", "download.downloadSpeedLimit", 0.0),
+        number(
+            "Simultaneous Processing Jobs",
+            "",
+            "queue.simultaneousProcessingJobs",
+            1.0,
+        ),
+        number(
+            "Download Speed Limit (KB/s)",
+            "0 = unlimited",
+            "download.downloadSpeedLimit",
+            0.0,
+        ),
         switch(
             "Show Speed in Bits (Mbps)",
             "Display transfer speeds as Mbps instead of MB/s",
@@ -337,7 +385,12 @@ pub const DOWNLOAD: &[Section] = &[Section {
             "download.playbackRateLimitRetryDelaySeconds",
             0.0,
         ),
-        number("Retry Max Delay (seconds)", "", "download.retryMaxDelaySeconds", 0.0),
+        number(
+            "Retry Max Delay (seconds)",
+            "",
+            "download.retryMaxDelaySeconds",
+            0.0,
+        ),
         switch(
             "Use New Download Method",
             "Updated download handling; may improve performance and stability",
@@ -373,9 +426,17 @@ pub const MEDIA: &[Section] = &[Section {
              files",
             "download.keepAudioDescriptionsSeparate",
         ),
-        row("Video Quality", "", Field::Choice("download.qualityVideo", VIDEO_QUALITIES)),
+        row(
+            "Video Quality",
+            "",
+            Field::Choice("download.qualityVideo", VIDEO_QUALITIES),
+        ),
         row("Download Audio", "", Field::Inverse("download.noAudio")),
-        row("Audio Quality", "", Field::Choice("download.qualityAudio", AUDIO_QUALITIES)),
+        row(
+            "Audio Quality",
+            "",
+            Field::Choice("download.qualityAudio", AUDIO_QUALITIES),
+        ),
         switch(
             "Chapters",
             "Include chapter markers (intro/outro) in the file",
@@ -414,7 +475,10 @@ pub const FILENAME: &[Section] = &[Section {
              {sonarrSeriesTitle}/{sonarrEpisodeTitle}. With Sonarr naming on + matched, \
              series/episode titles, season/episode numbers, illegal-character replacements, and \
              season folders follow Sonarr.",
-            Field::Text("download.filenameTemplate", "Leave empty to use default above"),
+            Field::Text(
+                "download.filenameTemplate",
+                "Leave empty to use default above",
+            ),
         ),
     ],
 }];
@@ -484,7 +548,11 @@ pub const MUXING: &[Section] = &[
                 "Marks the default subtitle as forced so it shows automatically during playback",
                 "download.muxDefaultSubForcedDisplay",
             ),
-            switch("Include Fonts", "Embed subtitle fonts into the MKV", "download.muxFonts"),
+            switch(
+                "Include Fonts",
+                "Embed subtitle fonts into the MKV",
+                "download.muxFonts",
+            ),
             switch(
                 "Include Typesetting Fonts",
                 "Also embed fonts used for on-screen typesetting/signs",
@@ -500,7 +568,11 @@ pub const MUXING: &[Section] = &[
                 "Internal title metadata stored in the file (not the filename)",
                 "download.videoTitle",
             ),
-            switch("Include Episode Description", "", "download.includeVideoDescription"),
+            switch(
+                "Include Episode Description",
+                "",
+                "download.includeVideoDescription",
+            ),
             row(
                 "Episode Description Language",
                 "",
@@ -533,7 +605,11 @@ pub const MUXING: &[Section] = &[
                 "",
                 Field::List("download.mkvmergeOptions", "--option"),
             ),
-            row("Additional FFmpeg Options", "", Field::List("download.ffmpegOptions", "-option")),
+            row(
+                "Additional FFmpeg Options",
+                "",
+                Field::List("download.ffmpegOptions", "-option"),
+            ),
             switch("Enable Encoding", "", "download.encodeEnabled"),
             special("Encoding Preset", "", Special::EncodingPreset),
             special(
@@ -555,7 +631,11 @@ pub const QUEUE: &[Section] = &[Section {
              automatically after a container restart.",
             Special::KeepsQueue,
         ),
-        switch("Auto Download", "Start downloads automatically", "queue.autoDownload"),
+        switch(
+            "Auto Download",
+            "Start downloads automatically",
+            "queue.autoDownload",
+        ),
         switch(
             "Wait for Selected Languages",
             "Only queue if all selected languages available",
@@ -579,8 +659,11 @@ pub const QUEUE: &[Section] = &[Section {
     ],
 }];
 
-const REFRESH_MODES: Choices =
-    &[("0", "Default All"), ("1", "With Missing Episodes"), ("50", "Fast New Releases")];
+const REFRESH_MODES: Choices = &[
+    ("0", "Default All"),
+    ("1", "With Missing Episodes"),
+    ("50", "Fast New Releases"),
+];
 
 pub const HISTORY: &[Section] = &[Section {
     title: "History Settings",
@@ -638,13 +721,21 @@ pub const NOTIFICATIONS: &[Section] = &[
                     &[("POST", "POST"), ("GET", "GET")],
                 ),
             ),
-            text("Webhook Content-Type", "", "notifications.webhookContentType"),
+            text(
+                "Webhook Content-Type",
+                "",
+                "notifications.webhookContentType",
+            ),
             special(
                 "Webhook Headers",
                 "One header per line (Key: Value)",
                 Special::WebhookHeaders,
             ),
-            row("Webhook Body Template", "", Field::Lines("notifications.webhookBodyTemplate")),
+            row(
+                "Webhook Body Template",
+                "",
+                Field::Lines("notifications.webhookBodyTemplate"),
+            ),
             special(
                 "Connection",
                 "Send a test message to the webhook URL",
@@ -657,9 +748,17 @@ pub const NOTIFICATIONS: &[Section] = &[
         detail: "Select events to trigger webhook",
         rows: &[
             switch("Queue Finished", "", "notifications.notifyQueueFinished"),
-            switch("Download Finished", "", "notifications.notifyDownloadFinished"),
+            switch(
+                "Download Finished",
+                "",
+                "notifications.notifyDownloadFinished",
+            ),
             switch("Download Failed", "", "notifications.notifyDownloadFailed"),
-            switch("Update Available", "", "notifications.notifyUpdateAvailable"),
+            switch(
+                "Update Available",
+                "",
+                "notifications.notifyUpdateAvailable",
+            ),
         ],
     },
 ];
@@ -720,7 +819,11 @@ pub const CALENDAR: &[Section] = &[
         title: "Add Download Settings",
         detail: "Add Download tab behavior",
         rows: &[
-            switch("Add Search Results to History", "", "addDownload.searchAddToHistory"),
+            switch(
+                "Add Search Results to History",
+                "",
+                "addDownload.searchAddToHistory",
+            ),
             switch(
                 "Single Episode Instant Add",
                 "Add single-episode URLs to the queue immediately",
@@ -735,7 +838,11 @@ pub const APPEARANCE: &[Section] = &[Section {
     detail: "Customize the UI",
     rows: &[
         row("Theme", "", Field::Choice("appearance.theme", THEMES)),
-        row("Accent Color", "", Field::Color("appearance.accentColor", DEFAULT_ACCENT)),
+        row(
+            "Accent Color",
+            "",
+            Field::Color("appearance.accentColor", DEFAULT_ACCENT),
+        ),
         text(
             "Background Image Path",
             "JPG, PNG, WebP or GIF file inside the container (for example /config/background.jpg).",
@@ -746,10 +853,19 @@ pub const APPEARANCE: &[Section] = &[Section {
             "",
             Field::Number(
                 "appearance.backgroundImageOpacity",
-                Range { least: 0.0, most: Some(1.0), step: Some("0.1") },
+                Range {
+                    least: 0.0,
+                    most: Some(1.0),
+                    step: Some("0.1"),
+                },
             ),
         ),
-        number("Background Blur Radius", "", "appearance.backgroundImageBlurRadius", 0.0),
+        number(
+            "Background Blur Radius",
+            "",
+            "appearance.backgroundImageBlurRadius",
+            0.0,
+        ),
     ],
 }];
 

@@ -19,20 +19,20 @@ function run(command, args, capture = false) {
 }
 
 const PARTS = {
-    page(files) {
-        const scripts = files.filter(file => /^(scripts|assets\/js)\/.*\.(cjs|mjs|js)$/.test(file));
+    scripts(files) {
+        const scripts = files.filter(file => /^scripts\/.*\.(cjs|js)$/.test(file));
         console.log(`Checking JavaScript syntax in ${scripts.length} files.`);
         for (const file of scripts) run(process.execPath, ['--check', file]);
-        const tests = scripts.filter(file => /\.test\.(js|cjs|mjs)$/.test(file));
+        const tests = scripts.filter(file => /\.test\.(cjs|js)$/.test(file));
         if (tests.length === 0) throw new Error('No JavaScript tests found.');
         run(process.execPath, ['--test', ...tests]);
     },
     server() {
         // Without FFmpeg the tests that make real files would be skipped silently.
         run('ffmpeg', ['-version'], true);
-        run('cargo', ['fmt', '--check']);
-        run('cargo', ['clippy', '--locked', '--all-targets', '--', '-D', 'warnings']);
-        run('cargo', ['test', '--locked']);
+        run('cargo', ['fmt', '--all', '--check']);
+        run('cargo', ['clippy', '--locked', '--workspace', '--all-targets', '--', '-D', 'warnings']);
+        run('cargo', ['test', '--locked', '--workspace']);
     },
     fetcher(files, base) {
         run('dotnet', ['restore', 'cruncharr.sln']);

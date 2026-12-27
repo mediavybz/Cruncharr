@@ -48,9 +48,13 @@ pub struct Admission {
 pub async fn submit(mut app: App, mut wanted: Value) -> Result<Admission, String> {
     let mut answer = http::post("/api/v1/queue", wanted.clone()).await;
     if let Err(failure) = &answer {
-        let candidates = Vec::<Candidate>::deserialize(&failure.body["candidates"]).unwrap_or_default();
+        let candidates =
+            Vec::<Candidate>::deserialize(&failure.body["candidates"]).unwrap_or_default();
         if failure.status == 409 && !candidates.is_empty() {
-            let series = failure.body["seriesId"].as_str().unwrap_or_default().to_owned();
+            let series = failure.body["seriesId"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
             let chosen = choose(app, &series, candidates).await;
             let chosen = chosen.ok_or("Request cancelled. No episodes were queued or searched.")?;
             app.sonarr_choices.write().insert(series, chosen);
@@ -67,17 +71,27 @@ pub async fn submit(mut app: App, mut wanted: Value) -> Result<Admission, String
     if answer["persisted"] == false {
         app.warn(message.clone());
     }
-    Ok(Admission { is_added: answer["added"] != false, message })
+    Ok(Admission {
+        is_added: answer["added"] != false,
+        message,
+    })
 }
 
 async fn choose(mut app: App, series: &str, candidates: Vec<Candidate>) -> Option<i64> {
     let known = app.sonarr_choices.peek().get(series).copied();
-    if known.is_some_and(|known| candidates.iter().any(|candidate| candidate.tvdb_id == known)) {
+    if known.is_some_and(|known| {
+        candidates
+            .iter()
+            .any(|candidate| candidate.tvdb_id == known)
+    }) {
         return known;
     }
     let (sender, answer) = oneshot::channel();
     let answer_box = Rc::new(RefCell::new(Some(sender)));
-    app.dialog.set(Some(Dialog::Choice(Choice { candidates, answer: answer_box })));
+    app.dialog.set(Some(Dialog::Choice(Choice {
+        candidates,
+        answer: answer_box,
+    })));
     answer.await.ok()
 }
 
@@ -85,8 +99,14 @@ async fn choose(mut app: App, series: &str, candidates: Vec<Candidate>) -> Optio
 pub async fn add_one(app: App, wanted: Value) {
     match submit(app, wanted).await {
         Err(reason) => app.fail(reason),
-        Ok(Admission { is_added: true, message }) if message.is_empty() => app.succeed("Added to queue"),
-        Ok(Admission { is_added: true, message }) => app.succeed(message),
+        Ok(Admission {
+            is_added: true,
+            message,
+        }) if message.is_empty() => app.succeed("Added to queue"),
+        Ok(Admission {
+            is_added: true,
+            message,
+        }) => app.succeed(message),
         Ok(Admission { message, .. }) if message.is_empty() => {
             app.inform("Episode is already in the queue");
         }
@@ -114,11 +134,17 @@ pub fn report(app: App, added: usize, result: Result<(), String>) {
     match (result, added) {
         (Ok(()), 0) => app.inform("Selected episodes are already available or queued."),
         (Ok(()), _) => {
-            app.succeed(format!("Submitted {}", format::count(added, "episode request")));
+            app.succeed(format!(
+                "Submitted {}",
+                format::count(added, "episode request")
+            ));
         }
         (Err(reason), 0) => app.fail_because("Failed to add to queue", reason),
         (Err(reason), _) => {
-            app.fail(format!("Only {} added: {reason}", format::count(added, "episode")));
+            app.fail(format!(
+                "Only {} added: {reason}",
+                format::count(added, "episode")
+            ));
         }
     }
 }
@@ -196,8 +222,14 @@ mod tests {
     #[test]
     fn labels_that_are_no_number_are_sent_as_text() {
         assert_eq!(number("12"), json!({"episode": "12", "episodeNumber": 12}));
-        assert_eq!(number("24.9"), json!({"episode": "24.9", "episodeNumber": 0}));
-        assert_eq!(number(" SP1 "), json!({"episode": "SP1", "episodeNumber": 0}));
+        assert_eq!(
+            number("24.9"),
+            json!({"episode": "24.9", "episodeNumber": 0})
+        );
+        assert_eq!(
+            number(" SP1 "),
+            json!({"episode": "SP1", "episodeNumber": 0})
+        );
         assert_eq!(number(""), json!({"episodeNumber": 0}));
     }
 }

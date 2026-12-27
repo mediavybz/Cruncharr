@@ -11,6 +11,9 @@ const PAGE: &str = "assets";
 fn main() {
     println!("cargo:rerun-if-changed={PAGE}");
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(PAGE);
+    if !root.join("app/cruncharr_bg.wasm").exists() {
+        println!("cargo:warning=The web page is missing. Build it with scripts/build-ui.sh.");
+    }
     let mut files = Vec::new();
     collect(&root, &mut files);
     files.sort();

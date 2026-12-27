@@ -493,7 +493,6 @@ body {
     transition: border-color var(--transition);
 }
 .topbar-profile:hover { border-color: var(--accent); }
-.topbar-profile.hidden { display: none; }
 .topbar-profile-avatar { width: 30px; height: 30px; }
 .topbar-profile-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); font-weight: 600; }
 
@@ -826,7 +825,7 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
 .stat-num.is-zero { color: var(--text-muted); }
 #stat-active:not(.is-zero) { color: var(--accent); }
 #stat-failed:not(.is-zero) { color: var(--accent-red); }
-#stat-retry:not(.is-zero), #stat-retrying:not(.is-zero) { color: var(--accent-yellow); }
+#stat-retrying:not(.is-zero) { color: var(--accent-yellow); }
 
 .queue-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 20px; }
 .scheduler-control { display: flex; align-items: center; gap: 12px; }
@@ -847,7 +846,6 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
 .download-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex: 1; }
 .download-heading { min-width: 0; }
 .download-title { font-size: var(--text-md); font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
-.download-title.highlight { color: var(--accent); }
 .download-info { margin-top: 2px; font-size: var(--text-sm); color: var(--text-secondary); overflow-wrap: anywhere; }
 .download-actions { display: flex; gap: 2px; flex-shrink: 0; }
 .download-footer { display: flex; justify-content: space-between; gap: 12px; font-size: var(--text-sm); color: var(--text-secondary); }
@@ -1178,7 +1176,7 @@ input[type="checkbox"] { accent-color: var(--accent-fill); }
     }
     /* Flattened so every destination is a direct flex child and gets an equal share. */
     .sidebar-nav, .sidebar-system { display: contents; }
-    .sidebar-header, .sidebar-footer, .nav-section-title, .nav-secondary, .nav-mobile-overflow { display: none; }
+    .sidebar-header, .sidebar-footer, .nav-section-title, .nav-secondary { display: none; }
     .nav-more { display: flex; }
     .nav-item, .nav-item.active, .nav-item.active:hover {
         flex: 1 1 0;

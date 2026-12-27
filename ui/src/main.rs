@@ -76,7 +76,12 @@ fn Cruncharr() -> Element {
 
 fn start(app: App) {
     if let Some(splash) = browser::element("loading-splash") {
-        splash.remove();
+        // It fades out first.
+        splash.set_class_name("hidden");
+        run(async move {
+            browser::pause(500).await;
+            splash.remove();
+        });
     }
     run(settings::load(app));
     run(app::load_version(app));
@@ -129,7 +134,11 @@ struct Entry {
 }
 
 const fn entry(page: Page, symbol: Symbol, is_in_sheet: bool) -> Entry {
-    Entry { page, symbol, is_in_sheet }
+    Entry {
+        page,
+        symbol,
+        is_in_sheet,
+    }
 }
 
 const ENTRIES: [Entry; 7] = [
@@ -297,7 +306,10 @@ fn TopBar() -> Element {
 fn MoreSheet() -> Element {
     let mut app = use_app();
     let is_open = *app.has_sheet.read();
-    let entries = ENTRIES.iter().chain(&SYSTEM_ENTRIES).filter(|entry| entry.is_in_sheet);
+    let entries = ENTRIES
+        .iter()
+        .chain(&SYSTEM_ENTRIES)
+        .filter(|entry| entry.is_in_sheet);
     rsx! {
         div {
             class: if is_open { "more-sheet-overlay open" } else { "more-sheet-overlay" },

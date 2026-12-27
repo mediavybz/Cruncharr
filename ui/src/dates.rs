@@ -39,11 +39,19 @@ pub enum Form {
 pub fn written(time: f64, form: Form) -> String {
     let parts: &[(&str, &str)] = match form {
         Form::Time => &[("hour", "numeric"), ("minute", "2-digit")],
-        Form::ExactTime => &[("hour", "numeric"), ("minute", "2-digit"), ("second", "2-digit")],
+        Form::ExactTime => &[
+            ("hour", "numeric"),
+            ("minute", "2-digit"),
+            ("second", "2-digit"),
+        ],
         Form::Day => &[("month", "short"), ("day", "numeric")],
         Form::Date => &[("month", "short"), ("day", "numeric"), ("year", "numeric")],
         Form::Weekday => &[("weekday", "short")],
-        Form::Short => &[("month", "numeric"), ("day", "numeric"), ("year", "numeric")],
+        Form::Short => &[
+            ("month", "numeric"),
+            ("day", "numeric"),
+            ("year", "numeric"),
+        ],
         Form::Full => &[],
     };
     let options = Object::new();
@@ -116,7 +124,12 @@ pub fn week(weeks_ahead: i32) -> (f64, f64) {
 /// As `2026-12-27`.
 pub fn iso_day(time: f64) -> String {
     let date = date(time);
-    format!("{}-{:02}-{:02}", date.get_full_year(), date.get_month() + 1, date.get_date())
+    format!(
+        "{}-{:02}-{:02}",
+        date.get_full_year(),
+        date.get_month() + 1,
+        date.get_date()
+    )
 }
 
 pub fn year() -> u32 {

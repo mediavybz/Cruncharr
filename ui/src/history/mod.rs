@@ -18,8 +18,8 @@ use shows::Show;
 
 use crate::app::App;
 use crate::browser::{confirm, run};
-use crate::requests::{action_name, add_several, number};
 use crate::http;
+use crate::requests::{action_name, add_several, number};
 
 #[derive(Default)]
 pub struct History {
@@ -104,7 +104,9 @@ async fn match_once(app: App) {
     }
     LOADING.write().has_matched = true;
     // Failures stay quiet: the user did not ask for it, and can do so in the menu.
-    let answer = http::act("/api/v1/history/sonarr/match-series").await.unwrap_or_default();
+    let answer = http::act("/api/v1/history/sonarr/match-series")
+        .await
+        .unwrap_or_default();
     if answer["matched"].as_u64().unwrap_or_default() > 0 {
         Box::pin(load(app, "")).await;
     }
@@ -114,10 +116,18 @@ async fn match_once(app: App) {
 async fn load_show(mut app: App, id: &str) {
     match http::get::<Show>(&format!("/api/v1/history/series/{}", http::part(id))).await {
         Ok(fresh) => {
-            let is_same = app.history.peek().find(id).is_none_or(|known| **known == fresh);
+            let is_same = app
+                .history
+                .peek()
+                .find(id)
+                .is_none_or(|known| **known == fresh);
             if !is_same {
                 let mut history = app.history.write();
-                let known = history.shows.iter_mut().flatten().find(|show| show.id == id);
+                let known = history
+                    .shows
+                    .iter_mut()
+                    .flatten()
+                    .find(|show| show.id == id);
                 if let Some(known) = known {
                     *known = Rc::new(fresh);
                 }
@@ -157,7 +167,11 @@ async fn refresh_shows(app: App, shows: Vec<Rc<Show>>) {
     }
     load(app, "").await;
     let text = format!("Refreshed {refreshed} of {} series", shows.len());
-    if refreshed == shows.len() { app.succeed(text) } else { app.warn(text) }
+    if refreshed == shows.len() {
+        app.succeed(text)
+    } else {
+        app.warn(text)
+    }
 }
 
 /// Work on the whole History that the server does with one request.
@@ -167,7 +181,11 @@ async fn act(app: App, path: &str, during: &str, done: &str) {
         Ok(answer) => {
             let message = answer["message"].as_str().filter(|text| !text.is_empty());
             let text = message.unwrap_or(done);
-            if answer["sonarrSeriesCount"] == 0 { app.fail(text) } else { app.succeed(text) }
+            if answer["sonarrSeriesCount"] == 0 {
+                app.fail(text)
+            } else {
+                app.succeed(text)
+            }
             load_anew(app).await;
         }
         Err(failure) => app.fail_because("That did not work", failure),
@@ -176,22 +194,46 @@ async fn act(app: App, path: &str, during: &str, done: &str) {
 
 async fn match_shows(app: App) {
     let path = "/api/v1/history/sonarr/match-series";
-    act(app, path, "Matching all series with Sonarr...", "Sonarr match completed").await;
+    act(
+        app,
+        path,
+        "Matching all series with Sonarr...",
+        "Sonarr match completed",
+    )
+    .await;
 }
 
 async fn match_episodes(app: App, id: String) {
     let id = http::part(&id);
     let path = format!("/api/v1/history/sonarr/match-episodes/{id}?rematchAll=true");
-    act(app, &path, "Matching episodes with Sonarr...", "Episodes matched successfully").await;
+    act(
+        app,
+        &path,
+        "Matching episodes with Sonarr...",
+        "Episodes matched successfully",
+    )
+    .await;
 }
 
 async fn remove_unavailable(app: App) {
     let path = "/api/v1/history/cleanup";
-    act(app, path, "Cleaning up unavailable episodes...", "Cleanup completed").await;
+    act(
+        app,
+        path,
+        "Cleaning up unavailable episodes...",
+        "Cleanup completed",
+    )
+    .await;
 }
 
 async fn sort_saved(app: App) {
-    act(app, "/api/v1/history/sort", "Sorting history...", "History sorted").await;
+    act(
+        app,
+        "/api/v1/history/sort",
+        "Sorting history...",
+        "History sorted",
+    )
+    .await;
 }
 
 fn remove(app: App, show: &Show) {
@@ -229,7 +271,11 @@ async fn add_missing(app: App) {
     let mut wanted = Vec::new();
     for show in &shows {
         for season in &show.seasons {
-            for episode in season.episodes.iter().filter(|episode| episode.is_missing()) {
+            for episode in season
+                .episodes
+                .iter()
+                .filter(|episode| episode.is_missing())
+            {
                 let mut request = show.request(episode);
                 request["seasonNumber"] = json!(season.number.parse().unwrap_or(1));
                 merge(&mut request, number(&episode.number));
@@ -269,7 +315,10 @@ struct Listed {
 /// Requests all episodes that Crunchyroll has, of one season or the whole show.
 fn add_all(app: App, show: Rc<Show>, season: Option<String>) {
     let what = if season.is_some() { "season" } else { "series" };
-    if !confirm(&format!("{}: request all episodes in this {what}?", action_name(app))) {
+    if !confirm(&format!(
+        "{}: request all episodes in this {what}?",
+        action_name(app)
+    )) {
         return;
     }
     run(async move {
@@ -285,7 +334,9 @@ fn add_all(app: App, show: Rc<Show>, season: Option<String>) {
             None => true,
         };
         let requests = listed.into_iter().filter(is_wanted).map(|episode| {
-            let label = episode.episode.or(episode.episode_number.map(|number| number.to_string()));
+            let label = episode
+                .episode
+                .or(episode.episode_number.map(|number| number.to_string()));
             let mut request = number(&label.unwrap_or_default());
             show.apply_overrides(&episode.id, &mut request);
             let details = json!({
@@ -336,13 +387,13 @@ impl Order {
         match self {
             Self::Saved => {}
             Self::Title => shows.sort_by_cached_key(|show| show.title.to_lowercase()),
-            Self::MissingFirst => shows.sort_by_cached_key(|show| {
-                match (show.there(rules), show.total()) {
+            Self::MissingFirst => {
+                shows.sort_by_cached_key(|show| match (show.there(rules), show.total()) {
                     (there, total) if total > 0 && there >= total => 2,
                     (0, _) => 0,
                     _ => 1,
-                }
-            }),
+                })
+            }
         }
     }
 }
@@ -354,12 +405,18 @@ mod tests {
     #[test]
     fn shows_with_missing_episodes_come_first_if_the_user_wants_so() {
         let show = |title: &str, files: &[bool]| {
-            let episodes: Vec<_> =
-                files.iter().map(|there| json!({"hasLocalArtifact": there})).collect();
+            let episodes: Vec<_> = files
+                .iter()
+                .map(|there| json!({"hasLocalArtifact": there}))
+                .collect();
             let value = json!({"seriesTitle": title, "seasons": [{"episodes": episodes}]});
             Rc::new(serde_json::from_value::<Show>(value).unwrap())
         };
-        let mut shows = vec![show("b", &[true]), show("C", &[true, false]), show("a", &[false])];
+        let mut shows = vec![
+            show("b", &[true]),
+            show("C", &[true, false]),
+            show("a", &[false]),
+        ];
         let titles = |shows: &[Rc<Show>]| -> String {
             shows.iter().map(|show| show.title.as_str()).collect()
         };

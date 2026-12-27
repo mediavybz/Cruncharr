@@ -89,10 +89,18 @@ impl Default for Endpoint {
 
 type Part = fn(&mut Endpoint) -> &mut String;
 const OWN_FIELDS: [(&str, &str, Part); 4] = [
-    ("Auth", "Authorization", |endpoint| &mut endpoint.authorization),
-    ("User-Agent", "User-Agent", |endpoint| &mut endpoint.user_agent),
-    ("Device Type", "Device Type", |endpoint| &mut endpoint.device_type),
-    ("Device Name", "Device Name", |endpoint| &mut endpoint.device_name),
+    ("Auth", "Authorization", |endpoint| {
+        &mut endpoint.authorization
+    }),
+    ("User-Agent", "User-Agent", |endpoint| {
+        &mut endpoint.user_agent
+    }),
+    ("Device Type", "Device Type", |endpoint| {
+        &mut endpoint.device_type
+    }),
+    ("Device Name", "Device Name", |endpoint| {
+        &mut endpoint.device_name
+    }),
 ];
 
 #[component]
@@ -146,7 +154,11 @@ fn EndpointRows(place: usize) -> Element {
             _ if uses_default => default.clone(),
             _ => part(&mut endpoint).clone(),
         };
-        let placeholder = if default.is_empty() { example.to_owned() } else { default };
+        let placeholder = if default.is_empty() {
+            example.to_owned()
+        } else {
+            default
+        };
         rsx! {
             // Made anew when the default is switched on or off, to show the other value.
             div {

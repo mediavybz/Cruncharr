@@ -221,20 +221,31 @@ struct Offered {
 }
 
 #[component]
-fn EpisodeOptions(show: Rc<Show>, season: String, episode: Episode, onadded: EventHandler) -> Element {
+fn EpisodeOptions(
+    show: Rc<Show>,
+    season: String,
+    episode: Episode,
+    onadded: EventHandler,
+) -> Element {
     let app = use_app();
     let work = use_work();
     let mut dubs = use_signal(Vec::<String>::new);
     let mut subs = use_signal(Vec::<String>::new);
     let offer = use_resource({
-        let parts = [&show.id, &season, &episode.id].map(|part| http::part(part)).join("/");
+        let parts = [&show.id, &season, &episode.id]
+            .map(|part| http::part(part))
+            .join("/");
         move || {
             let path = format!("/api/v1/history/episode-with-dubs/{parts}");
             async move {
                 let offer = http::get::<Offer>(&path).await.ok()?;
                 let settings = app.settings.peek();
                 let chosen = |own: &[String], path: &str| {
-                    if own.is_empty() { settings.list(path) } else { own.to_vec() }
+                    if own.is_empty() {
+                        settings.list(path)
+                    } else {
+                        own.to_vec()
+                    }
                 };
                 dubs.set(chosen(&offer.dub_list, "download.dubLanguages"));
                 subs.set(chosen(&offer.sub_list, "download.softSubs"));
@@ -254,14 +265,22 @@ fn EpisodeOptions(show: Rc<Show>, season: String, episode: Episode, onadded: Eve
             let download = move |_| {
                 let mut wanted = show.request(&episode);
                 let chosen = |offered: &[String], chosen: &[String]| -> Vec<String> {
-                    offered.iter().filter(|code| chosen.contains(code)).cloned().collect()
+                    offered
+                        .iter()
+                        .filter(|code| chosen.contains(code))
+                        .cloned()
+                        .collect()
                 };
                 let lists = [
                     ("selectedDubs", chosen(&dubs_offered, &dubs.peek())),
                     ("selectedSubs", chosen(&subs_offered, &subs.peek())),
                 ];
                 for (name, languages) in lists {
-                    wanted[name] = if languages.is_empty() { json!(null) } else { json!(languages) };
+                    wanted[name] = if languages.is_empty() {
+                        json!(null)
+                    } else {
+                        json!(languages)
+                    };
                 }
                 work.start(async move {
                     match submit(app, wanted).await {

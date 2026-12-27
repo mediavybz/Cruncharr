@@ -68,8 +68,10 @@ pub async fn keep_up(app: App) {
         if page == Page::History {
             history::poll(app).await;
         }
-        let has_badges =
-            matches!(page, Page::Browse | Page::Seasonal | Page::AddDownload | Page::History);
+        let has_badges = matches!(
+            page,
+            Page::Browse | Page::Seasonal | Page::AddDownload | Page::History
+        );
         if second % 60 == 0 && has_badges {
             library::load(app).await;
         }

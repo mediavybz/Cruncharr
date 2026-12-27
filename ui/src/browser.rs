@@ -106,7 +106,9 @@ pub fn use_listener<E: JsCast + 'static>(name: &'static str, mut work: impl FnMu
 /// Calls back when the user clicks beside what the selector names, or presses Escape.
 pub fn use_way_out(selector: &'static str, mut leave: impl FnMut() + Copy + 'static) {
     use_listener("click", move |event: Event| {
-        let target = event.target().and_then(|target| target.dyn_into::<Element>().ok());
+        let target = event
+            .target()
+            .and_then(|target| target.dyn_into::<Element>().ok());
         let inside = target.and_then(|target| target.closest(selector).ok().flatten());
         if inside.is_none() {
             leave();
@@ -126,7 +128,9 @@ pub struct Work {
 }
 
 pub fn use_work() -> Work {
-    Work { is_busy: use_signal(|| false) }
+    Work {
+        is_busy: use_signal(|| false),
+    }
 }
 
 impl Work {

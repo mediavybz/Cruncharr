@@ -41,7 +41,10 @@ pub fn apply(settings: &Settings) {
     let chosen = settings.text("appearance.theme");
     let chosen = if chosen.is_empty() { "System" } else { chosen };
     let theme = THEMES.iter().find(|(name, _)| *name == chosen);
-    let _ = match theme.map(|(_, attribute)| *attribute).filter(|name| !name.is_empty()) {
+    let _ = match theme
+        .map(|(_, attribute)| *attribute)
+        .filter(|name| !name.is_empty())
+    {
         Some(name) => root.set_attribute("data-theme", name),
         None => root.remove_attribute("data-theme"),
     };
@@ -61,7 +64,11 @@ fn accent(color: &str) -> Vec<(&'static str, String)> {
     };
     let [red, green, blue] = rgb;
     let clear = |share: f64| format!("rgba({red}, {green}, {blue}, {share})");
-    let ink = if brightness(rgb) > 0.179 { "#0a0a0a" } else { "#ffffff" };
+    let ink = if brightness(rgb) > 0.179 {
+        "#0a0a0a"
+    } else {
+        "#ffffff"
+    };
     let gradient = format!("linear-gradient(135deg, {color}, {})", clear(0.78));
     let values = [
         color.to_owned(),
@@ -76,7 +83,9 @@ fn accent(color: &str) -> Vec<(&'static str, String)> {
 }
 
 fn parts(color: &str) -> Option<[u8; 3]> {
-    let digits = color.strip_prefix('#').filter(|digits| digits.len() == 6 && digits.is_ascii())?;
+    let digits = color
+        .strip_prefix('#')
+        .filter(|digits| digits.len() == 6 && digits.is_ascii())?;
     let part = |at: usize| u8::from_str_radix(&digits[at..at + 2], 16).ok();
     Some([part(0)?, part(2)?, part(4)?])
 }
@@ -103,8 +112,12 @@ pub fn Background() -> Element {
         return rsx! {};
     }
     let source = format!("/api/v1/config/background?path={}", http::part(path));
-    let opacity = settings.number("appearance.backgroundImageOpacity").unwrap_or(0.5);
-    let blur = settings.number("appearance.backgroundImageBlurRadius").unwrap_or(10.0);
+    let opacity = settings
+        .number("appearance.backgroundImageOpacity")
+        .unwrap_or(0.5);
+    let blur = settings
+        .number("appearance.backgroundImageBlurRadius")
+        .unwrap_or(10.0);
     rsx! {
         div {
             id: "custom-background",
@@ -125,13 +138,20 @@ mod tests {
 
     fn value(color: &str, name: &str) -> String {
         let values = accent(color);
-        values.into_iter().find(|(known, _)| *known == name).unwrap_or_default().1
+        values
+            .into_iter()
+            .find(|(known, _)| *known == name)
+            .unwrap_or_default()
+            .1
     }
 
     #[test]
     fn an_own_colour_also_changes_the_colours_made_from_it() {
         assert_eq!(value("#336699", "--accent"), "#336699");
-        assert_eq!(value("#336699", "--accent-soft"), "rgba(51, 102, 153, 0.16)");
+        assert_eq!(
+            value("#336699", "--accent-soft"),
+            "rgba(51, 102, 153, 0.16)"
+        );
         assert_eq!(
             value("#336699", "--accent-grad"),
             "linear-gradient(135deg, #336699, rgba(51, 102, 153, 0.78))"

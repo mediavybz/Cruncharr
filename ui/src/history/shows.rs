@@ -138,12 +138,20 @@ pub enum State {
 
 impl Episode {
     pub fn name(&self) -> &str {
-        if self.title.is_empty() { "Unknown Episode" } else { &self.title }
+        if self.title.is_empty() {
+            "Unknown Episode"
+        } else {
+            &self.title
+        }
     }
 
     /// The number, with the one in Sonarr for specials.
     pub fn label(&self) -> String {
-        let number = if self.number.is_empty() { "?" } else { &self.number };
+        let number = if self.number.is_empty() {
+            "?"
+        } else {
+            &self.number
+        };
         if self.special_episode && !self.sonarr_season_episode_text.is_empty() {
             return format!("{} · CR {number}", self.sonarr_season_episode_text);
         }
@@ -175,7 +183,11 @@ impl Episode {
         };
         let dubs = self.requested_dubs.as_ref().unwrap_or(&rules.dubs);
         let subs = self.requested_subs.as_ref().unwrap_or(&rules.subs);
-        let mut all = missing(dubs, &plain_dubs(&self.available_dubs), &self.downloaded_dubs());
+        let mut all = missing(
+            dubs,
+            &plain_dubs(&self.available_dubs),
+            &self.downloaded_dubs(),
+        );
         all.extend(missing(subs, &self.available_subs, &self.downloaded_subs));
         all
     }
@@ -189,7 +201,11 @@ impl Episode {
             && self.was_downloaded
             && has_languages
             && !self.missing_languages(rules).is_empty();
-        if is_partial { State::Partial } else { State::Complete }
+        if is_partial {
+            State::Partial
+        } else {
+            State::Complete
+        }
     }
 
     /// The state in words, one line for each part.
@@ -214,8 +230,9 @@ impl Episode {
             ("Available but missing", self.missing_languages(rules)),
         ];
         let given = parts.iter().filter(|(_, languages)| !languages.is_empty());
-        let lines: Vec<_> =
-            given.map(|(name, languages)| format!("{name}: {}", languages.join(", "))).collect();
+        let lines: Vec<_> = given
+            .map(|(name, languages)| format!("{name}: {}", languages.join(", ")))
+            .collect();
         match lines.is_empty() {
             false => lines,
             true if self.sonarr_has_file => one("File present in Sonarr (re-download suppressed)"),
@@ -229,8 +246,14 @@ impl Episode {
         }
         let state = match self {
             _ if is_sonarr_down => "Sonarr status unavailable",
-            Self { sonarr_has_file: true, .. } => "File in Sonarr",
-            Self { sonarr_is_monitored: true, .. } => "Monitored in Sonarr, no file yet",
+            Self {
+                sonarr_has_file: true,
+                ..
+            } => "File in Sonarr",
+            Self {
+                sonarr_is_monitored: true,
+                ..
+            } => "Monitored in Sonarr, no file yet",
             _ => "In Sonarr, not monitored",
         };
         let detail = match self.sonarr_season_episode_text.as_str() {
@@ -238,7 +261,11 @@ impl Episode {
             _ => state.to_owned(),
         };
         let has_files = self.sonarr_has_file && !is_sonarr_down;
-        Some(Badge { text: "Sonarr", detail, has_files })
+        Some(Badge {
+            text: "Sonarr",
+            detail,
+            has_files,
+        })
     }
 }
 
@@ -247,13 +274,23 @@ impl Season {
         if !self.title.is_empty() {
             return self.title.clone();
         }
-        format!("Season {}", if self.number.is_empty() { "1" } else { &self.number })
+        format!(
+            "Season {}",
+            if self.number.is_empty() {
+                "1"
+            } else {
+                &self.number
+            }
+        )
     }
 
     /// Such as "3 of 12 episodes · 1 of 2 specials". A season of specials has no episodes to name.
     pub fn progress(&self, rules: &Rules) -> String {
         let part = |is_special: bool, noun: &str| {
-            let episodes = self.episodes.iter().filter(|one| one.special_episode == is_special);
+            let episodes = self
+                .episodes
+                .iter()
+                .filter(|one| one.special_episode == is_special);
             let (mut there, mut all) = (0, 0);
             for episode in episodes {
                 all += 1;
@@ -271,7 +308,11 @@ impl Season {
 
 impl Show {
     pub fn name(&self) -> &str {
-        if self.title.is_empty() { "Unknown" } else { &self.title }
+        if self.title.is_empty() {
+            "Unknown"
+        } else {
+            &self.title
+        }
     }
 
     fn episodes(&self) -> impl Iterator<Item = &Episode> {
@@ -284,50 +325,80 @@ impl Show {
 
     /// How many episodes there is a file for.
     pub fn there(&self, rules: &Rules) -> usize {
-        self.episodes().filter(|episode| episode.is_there(rules)).count()
+        self.episodes()
+            .filter(|episode| episode.is_there(rules))
+            .count()
     }
 
     pub fn total(&self) -> usize {
         let listed = self.episodes().count();
-        if listed == 0 { self.total_episodes } else { listed }
+        if listed == 0 {
+            self.total_episodes
+        } else {
+            listed
+        }
     }
 
     fn sonarr_files(&self) -> usize {
-        self.episodes().filter(|episode| episode.sonarr_has_file).count()
+        self.episodes()
+            .filter(|episode| episode.sonarr_has_file)
+            .count()
     }
 
     /// Empty if the show has no series in Sonarr.
     pub fn sonarr_text(&self) -> String {
         match self {
             _ if !self.is_in_sonarr() => String::new(),
-            Self { sonarr_status_unavailable: true, .. } => "Sonarr status unavailable".into(),
+            Self {
+                sonarr_status_unavailable: true,
+                ..
+            } => "Sonarr status unavailable".into(),
             _ => format!("{} in Sonarr", self.sonarr_files()),
         }
     }
 
     pub fn sonarr_badge(&self) -> Option<Badge> {
         let has_files = self.sonarr_files() > 0;
-        let text = if has_files { "In Sonarr" } else { "Tracked in Sonarr" };
-        self.is_in_sonarr().then(|| Badge { text, detail: self.sonarr_text(), has_files })
+        let text = if has_files {
+            "In Sonarr"
+        } else {
+            "Tracked in Sonarr"
+        };
+        self.is_in_sonarr().then(|| Badge {
+            text,
+            detail: self.sonarr_text(),
+            has_files,
+        })
     }
 
     /// Files of Sonarr are part of the count, unless the settings say otherwise.
     pub fn progress(&self, rules: &Rules) -> String {
-        let count =
-            format!("{} of {}", self.there(rules), format::count(self.total(), "episode"));
+        let count = format!(
+            "{} of {}",
+            self.there(rules),
+            format::count(self.total(), "episode")
+        );
         let is_separate = !rules.counts_sonarr || self.sonarr_status_unavailable;
-        let sonarr = if is_separate { self.sonarr_text() } else { String::new() };
+        let sonarr = if is_separate {
+            self.sonarr_text()
+        } else {
+            String::new()
+        };
         format::joined(&[&count, &sonarr], " · ")
     }
 
     pub fn has_text(&self, wanted: &str) -> bool {
         let wanted = wanted.to_lowercase();
         let texts = [&self.title, &self.description, &self.sonarr_slug_title];
-        texts.iter().any(|text| text.to_lowercase().contains(&wanted))
+        texts
+            .iter()
+            .any(|text| text.to_lowercase().contains(&wanted))
     }
 
     fn season_of(&self, episode: &str) -> Option<&Season> {
-        self.seasons.iter().find(|season| season.episodes.iter().any(|one| one.id == episode))
+        self.seasons
+            .iter()
+            .find(|season| season.episodes.iter().any(|one| one.id == episode))
     }
 
     /// Writes the languages chosen for the season or the show into a request.
@@ -386,10 +457,23 @@ mod tests {
             "availableDubLang": ["ja-JP", "en-US*"], "availableSoftSubs": ["en-US"],
         }));
         assert_eq!(file.state(&rules()), State::Partial);
-        assert_eq!(file.details(&rules(), false).last().unwrap(), "Available but missing: en-US");
-        assert_eq!(file.state(&Rules { checks_languages: false, ..rules() }), State::Complete);
+        assert_eq!(
+            file.details(&rules(), false).last().unwrap(),
+            "Available but missing: en-US"
+        );
+        assert_eq!(
+            file.state(&Rules {
+                checks_languages: false,
+                ..rules()
+            }),
+            State::Complete
+        );
         file.available_dubs = vec!["ja-JP".into()];
-        assert_eq!(file.state(&rules()), State::Complete, "Crunchyroll never had this dub");
+        assert_eq!(
+            file.state(&rules()),
+            State::Complete,
+            "Crunchyroll never had this dub"
+        );
     }
 
     #[test]
@@ -412,10 +496,15 @@ mod tests {
             ]}],
         }));
         assert_eq!(series.progress(&rules()), "1 of 2 episodes");
-        let alone = Rules { counts_sonarr: false, ..rules() };
+        let alone = Rules {
+            counts_sonarr: false,
+            ..rules()
+        };
         assert_eq!(series.progress(&alone), "0 of 2 episodes · 1 in Sonarr");
         series.sonarr_status_unavailable = true;
-        assert!(series.progress(&rules()).ends_with("Sonarr status unavailable"));
+        assert!(series
+            .progress(&rules())
+            .ends_with("Sonarr status unavailable"));
         let missing = &series.seasons[0].episodes[1];
         assert_eq!(
             missing.details(&rules(), true),
@@ -428,8 +517,14 @@ mod tests {
         let season = |episodes: Value| -> Season {
             serde_json::from_value(json!({"episodes": episodes})).unwrap()
         };
-        let (episode, special) = (json!({"hasLocalArtifact": true}), json!({"specialEpisode": true}));
-        assert_eq!(season(json!([special])).progress(&rules()), "0 of 1 special");
+        let (episode, special) = (
+            json!({"hasLocalArtifact": true}),
+            json!({"specialEpisode": true}),
+        );
+        assert_eq!(
+            season(json!([special])).progress(&rules()),
+            "0 of 1 special"
+        );
         assert_eq!(
             season(json!([episode, special])).progress(&rules()),
             "1 of 1 episode · 0 of 1 special"
@@ -450,7 +545,10 @@ mod tests {
         assert_eq!(request(0)["selectedDubs"], json!(["en-US"]));
         assert_eq!(request(0)["selectedSubs"], json!(["de-DE"]));
         assert_eq!(request(1)["selectedDubs"], json!(["de-DE"]));
-        assert!(show(json!({})).request(&Episode::default()).get("selectedDubs").is_none());
+        assert!(show(json!({}))
+            .request(&Episode::default())
+            .get("selectedDubs")
+            .is_none());
     }
 
     #[test]

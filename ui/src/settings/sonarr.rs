@@ -64,7 +64,10 @@ impl Request {
     fn progress(&self) -> String {
         let files = format::count(self.episode_count, "file");
         let mut text = format!("{} of {files}", self.episode_file_count);
-        for (count, noun) in [(self.pending_episodes, "episode"), (self.pending_imports, "import")] {
+        for (count, noun) in [
+            (self.pending_episodes, "episode"),
+            (self.pending_imports, "import"),
+        ] {
             if count > 0 {
                 text += &format!(" · {} pending", format::count(count, noun));
             }
@@ -90,7 +93,10 @@ pub fn Sonarr() -> Element {
         }
     });
     let known_now = known.read();
-    let options = known_now.as_ref().and_then(|known| known.as_ref().ok()).map(|(options, _)| options);
+    let options = known_now
+        .as_ref()
+        .and_then(|known| known.as_ref().ok())
+        .map(|(options, _)| options);
     let requests = match &*known_now {
         None => rsx! { div { class: "setting-note", "Loading Sonarr request status…" } },
         Some(Err(failure)) => rsx! { "{failure}" },
@@ -199,9 +205,15 @@ pub fn Sonarr() -> Element {
 /// `options` are missing until Sonarr has answered.
 fn profiles(app: App, options: Option<&Options>) -> Element {
     let saved = app.settings.read().number(PROFILE).unwrap_or_default() as i64;
-    let profiles = options.map(|options| options.quality_profiles.as_slice()).unwrap_or_default();
+    let profiles = options
+        .map(|options| options.quality_profiles.as_slice())
+        .unwrap_or_default();
     let is_listed = saved == 0 || profiles.iter().any(|profile| profile.id == saved);
-    let missing = if options.is_some() { "Saved profile unavailable" } else { "Saved profile" };
+    let missing = if options.is_some() {
+        "Saved profile unavailable"
+    } else {
+        "Saved profile"
+    };
     rsx! {
         select {
             class: "form-select",
@@ -228,9 +240,15 @@ fn profiles(app: App, options: Option<&Options>) -> Element {
 fn folders(app: App, options: Option<&Options>) -> Element {
     let settings = app.settings.read();
     let saved = settings.text(FOLDER);
-    let folders = options.map(|options| options.root_folders.as_slice()).unwrap_or_default();
+    let folders = options
+        .map(|options| options.root_folders.as_slice())
+        .unwrap_or_default();
     let is_listed = saved.is_empty() || folders.iter().any(|folder| folder.path == saved);
-    let missing = if options.is_some() { "Saved folder unavailable" } else { saved };
+    let missing = if options.is_some() {
+        "Saved folder unavailable"
+    } else {
+        saved
+    };
     rsx! {
         select {
             class: "form-select",
@@ -330,10 +348,17 @@ mod tests {
 
     #[test]
     fn requests_say_how_many_files_are_still_missing() {
-        let mut request = Request { episode_count: 12, episode_file_count: 3, ..Request::default() };
+        let mut request = Request {
+            episode_count: 12,
+            episode_file_count: 3,
+            ..Request::default()
+        };
         assert_eq!(request.progress(), "3 of 12 files");
         request.pending_episodes = 1;
         request.pending_imports = 2;
-        assert_eq!(request.progress(), "3 of 12 files · 1 episode pending · 2 imports pending");
+        assert_eq!(
+            request.progress(),
+            "3 of 12 files · 1 episode pending · 2 imports pending"
+        );
     }
 }

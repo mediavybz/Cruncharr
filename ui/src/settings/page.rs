@@ -92,7 +92,10 @@ impl Tab {
     /// Every setting on the tab.
     fn paths(self) -> Vec<&'static str> {
         let in_sections = |sections: &'static [Section]| {
-            sections.iter().flat_map(|section| section.rows).filter_map(|row| row.field.path())
+            sections
+                .iter()
+                .flat_map(|section| section.rows)
+                .filter_map(|row| row.field.path())
         };
         let mut paths: Vec<_> = in_sections(self.sections()).collect();
         match self {
@@ -229,9 +232,13 @@ async fn reset_tab(mut app: App, tab: Tab) {
         Err(failure) => return app.fail_because("Failed to reset tab", failure),
     };
     for path in tab.paths() {
-        let value = path.split_once('.').map(|(section, name)| defaults[section][name].clone());
+        let value = path
+            .split_once('.')
+            .map(|(section, name)| defaults[section][name].clone());
         // The server leaves out keys and passwords that are empty.
-        let value = value.filter(|value| !value.is_null()).unwrap_or_else(|| json!(""));
+        let value = value
+            .filter(|value| !value.is_null())
+            .unwrap_or_else(|| json!(""));
         app.settings.write().changed.insert(path.to_owned(), value);
     }
     if save_changes(app).await {
@@ -436,7 +443,10 @@ fn whole(value: f64) -> Value {
 
 /// Lets the browser point at a field whose value cannot be saved.
 pub fn say_what_is_wrong(event: Event<FormData>) {
-    let field = event.data().try_as_web_event().and_then(|event| event.target());
+    let field = event
+        .data()
+        .try_as_web_event()
+        .and_then(|event| event.target());
     if let Some(field) = field.and_then(|field| field.dyn_into::<HtmlInputElement>().ok()) {
         field.report_validity();
     }
@@ -450,7 +460,12 @@ fn TextList(path: &'static str, example: &'static str) -> Element {
     // Counts up when an entry is removed, so the fields below it get their new text.
     let mut removed = use_signal(|| 0);
     let save = move || {
-        let filled: Vec<_> = entries.peek().iter().filter(|entry| !entry.is_empty()).cloned().collect();
+        let filled: Vec<_> = entries
+            .peek()
+            .iter()
+            .filter(|entry| !entry.is_empty())
+            .cloned()
+            .collect();
         change(app, path, json!(filled));
     };
     rsx! {
@@ -565,7 +580,11 @@ async fn test_webhook(app: App) {
     if !save_changes(app).await {
         return;
     }
-    let address = app.settings.peek().text("notifications.webhookUrl").to_owned();
+    let address = app
+        .settings
+        .peek()
+        .text("notifications.webhookUrl")
+        .to_owned();
     match http::post("/api/v1/config/webhook/test", json!({"url": address})).await {
         Ok(_) => app.succeed("Webhook test sent"),
         Err(failure) => app.fail_because("Webhook test failed", failure),
@@ -585,8 +604,14 @@ fn SyncHardware(label: &'static str) -> Element {
     let app = use_app();
     let found = use_resource(|| http::get::<Vec<Accelerator>>("/api/v1/hardware/accelerators"));
     let settings = app.settings.read();
-    let saved = Some(settings.text(PATH)).filter(|saved| !saved.is_empty()).unwrap_or("none");
-    let found = found.read().as_ref().and_then(|found| found.clone().ok()).unwrap_or_default();
+    let saved = Some(settings.text(PATH))
+        .filter(|saved| !saved.is_empty())
+        .unwrap_or("none");
+    let found = found
+        .read()
+        .as_ref()
+        .and_then(|found| found.clone().ok())
+        .unwrap_or_default();
     let is_missing = found.iter().all(|choice| choice.value != saved);
     rsx! {
         select {
@@ -660,7 +685,10 @@ mod tests {
             let paths = tab.paths();
             let different: HashSet<_> = paths.iter().collect();
             assert_eq!(different.len(), paths.len(), "{tab:?}");
-            assert!(paths.iter().all(|path| path.split('.').count() == 2), "{tab:?}");
+            assert!(
+                paths.iter().all(|path| path.split('.').count() == 2),
+                "{tab:?}"
+            );
         }
     }
 
@@ -673,6 +701,9 @@ mod tests {
     #[test]
     fn webhook_headers_are_read_line_by_line() {
         let headers = headers_of("Authorization: Bearer a:b\nno header\n: nameless\nX-One:1");
-        assert_eq!(headers, json!({"Authorization": "Bearer a:b", "X-One": "1"}));
+        assert_eq!(
+            headers,
+            json!({"Authorization": "Bearer a:b", "X-One": "1"})
+        );
     }
 }

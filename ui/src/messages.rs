@@ -31,10 +31,19 @@ pub struct Message {
 impl Message {
     pub fn show(mut messages: Signal<Vec<Self>>, kind: Kind, text: String) {
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        messages.write().push(Self { id, kind, text, is_leaving: false });
+        messages.write().push(Self {
+            id,
+            kind,
+            text,
+            is_leaving: false,
+        });
         run(async move {
             pause(SHOWN_FOR).await;
-            for message in messages.write().iter_mut().filter(|message| message.id == id) {
+            for message in messages
+                .write()
+                .iter_mut()
+                .filter(|message| message.id == id)
+            {
                 message.is_leaving = true;
             }
             pause(LEAVING_FOR).await;
@@ -67,7 +76,11 @@ fn Toast(message: Message) -> Element {
         Kind::Warning => ("warning", icons::ALERT),
         Kind::Error => ("error", icons::ERROR),
     };
-    let style = if message.is_leaving { "opacity: 0; transform: translateX(100%);" } else { "" };
+    let style = if message.is_leaving {
+        "opacity: 0; transform: translateX(100%);"
+    } else {
+        ""
+    };
     rsx! {
         div { class: "toast {class}", style,
             {icon(symbol)}

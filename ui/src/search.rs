@@ -35,7 +35,9 @@ enum Link {
 fn link(text: &str) -> Option<Result<Link, &'static str>> {
     const OTHER: &str = "Use a Crunchyroll series or episode URL.";
     let lower = text.to_ascii_lowercase();
-    let start = ["https://", "http://"].iter().find(|start| lower.starts_with(**start))?;
+    let start = ["https://", "http://"]
+        .iter()
+        .find(|start| lower.starts_with(**start))?;
     let (host, path) = text[start.len()..].split_once('/').unwrap_or_default();
     let host = host.to_ascii_lowercase();
     if host != "crunchyroll.com" && host != "www.crunchyroll.com" {
@@ -48,7 +50,9 @@ fn link(text: &str) -> Option<Result<Link, &'static str>> {
         let is_id = |letter: char| letter.is_ascii_alphanumeric() || letter == '-' || letter == '_';
         (!id.is_empty() && id.chars().all(is_id)).then(|| (*id).to_owned())
     };
-    let found = after("series").map(Link::Show).or_else(|| after("watch").map(Link::Episode));
+    let found = after("series")
+        .map(Link::Show)
+        .or_else(|| after("watch").map(Link::Episode));
     Some(found.ok_or(OTHER))
 }
 
@@ -74,7 +78,10 @@ async fn follow(app: App, link: Link) {
         Err(failure) => return app.fail_because("Could not load this episode", failure),
     };
     let audio = episode.audio_locale.unwrap_or_default();
-    let is_added_at_once = app.settings.peek().is_on("addDownload.singleEpisodeInstantAdd");
+    let is_added_at_once = app
+        .settings
+        .peek()
+        .is_on("addDownload.singleEpisodeInstantAdd");
     if is_added_at_once && app.account.peek().can_download() {
         let label = episode.episode.unwrap_or_default();
         let mut wanted = requests::number(&label);
@@ -87,7 +94,10 @@ async fn follow(app: App, link: Link) {
         }
         return requests::add_one(app, wanted).await;
     }
-    let target = Target { episode: episode.id, audio };
+    let target = Target {
+        episode: episode.id,
+        audio,
+    };
     open_show(app, episode.series_id.unwrap_or_default(), Some(target)).await;
 }
 
@@ -123,7 +133,10 @@ pub fn Search() -> Element {
             return;
         }
         let known = app.catalog.peek().find(&query);
-        results.set(Some(Results { series: known.clone(), note: "Searching…" }));
+        results.set(Some(Results {
+            series: known.clone(),
+            note: "Searching…",
+        }));
         running.set(Some(spawn(async move {
             browser::pause(wait).await;
             if let Some(link) = link(&query) {
@@ -138,14 +151,21 @@ pub fn Search() -> Element {
             results.set(Some(match http::get::<Vec<Series>>(&path).await {
                 Ok(found) => {
                     let series = merged(found, app.catalog.peek().find(&query));
-                    Results { series, note: "No results found" }
+                    Results {
+                        series,
+                        note: "No results found",
+                    }
                 }
-                Err(_) if known.is_empty() => {
-                    Results { series: known, note: "Search unavailable. Please try again." }
-                }
+                Err(_) if known.is_empty() => Results {
+                    series: known,
+                    note: "Search unavailable. Please try again.",
+                },
                 Err(_) => {
                     let note = "Showing cached matches. Live search is unavailable.";
-                    Results { series: known, note }
+                    Results {
+                        series: known,
+                        note,
+                    }
                 }
             }));
         })));
@@ -161,11 +181,15 @@ pub fn Search() -> Element {
         text.set(String::new());
         if series.is_episode() {
             let audio = series.audio_locales.first().cloned().unwrap_or_default();
-            let target = Target { episode: series.id, audio };
+            let target = Target {
+                episode: series.id,
+                audio,
+            };
             run(open_show(app, series.series_id, Some(target)));
         } else {
             let settings = app.settings.peek();
-            if settings.is_on("addDownload.searchAddToHistory") && settings.is_on("history.enabled") {
+            if settings.is_on("addDownload.searchAddToHistory") && settings.is_on("history.enabled")
+            {
                 run(add_to_history(app, series.id.clone()));
             }
             run(open_show(app, series.id, None));
@@ -186,12 +210,11 @@ pub fn Search() -> Element {
                     text.set(event.value());
                     look(PAUSE_IN_TYPING);
                 },
-                onkeydown: move |event| match event.key() {
-                    Key::Enter => {
+                onkeydown: move |event| {
+                    if event.key() == Key::Enter {
                         event.prevent_default();
                         look(0);
                     }
-                    _ => {}
                 },
             }
             if let Some(shown) = shown.as_ref() {
@@ -263,14 +286,24 @@ mod tests {
         let episode = link("HTTPS://crunchyroll.com/de/watch/G4VUQ588P?x=/series/Y");
         assert_eq!(episode, Some(Ok(Link::Episode("G4VUQ588P".into()))));
         assert_eq!(link("frieren"), None);
-        assert!(matches!(link("https://example.com/series/GG5H5XQX4"), Some(Err(_))));
-        assert!(matches!(link("https://www.crunchyroll.com/news"), Some(Err(_))));
+        assert!(matches!(
+            link("https://example.com/series/GG5H5XQX4"),
+            Some(Err(_))
+        ));
+        assert!(matches!(
+            link("https://www.crunchyroll.com/news"),
+            Some(Err(_))
+        ));
         assert!(matches!(link("https://"), Some(Err(_))));
     }
 
     #[test]
     fn a_show_is_listed_once_and_live_answers_come_first() {
-        let series = |id: &str, title: &str| Series { id: id.into(), title: title.into(), ..Series::default() };
+        let series = |id: &str, title: &str| Series {
+            id: id.into(),
+            title: title.into(),
+            ..Series::default()
+        };
         let all = merged(
             vec![series("G1", "One, live"), series("G2", "Two")],
             vec![series("G1", "One, known"), series("G3", "Three")],

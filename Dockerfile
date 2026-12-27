@@ -1,6 +1,7 @@
-# Production image: the Rust server, the .NET program that loads tracks, and the media tools.
+# Production image: the Rust server with its web page, the .NET program that loads tracks, and
+# the media tools.
 #
-# Both programs are cross-built for TARGETARCH on BUILDPLATFORM. The native stage obtains ffmpeg
+# The page is built once for both architectures. Both programs are cross-built for TARGETARCH on BUILDPLATFORM. The native stage obtains ffmpeg
 # and builds Bento4. The final Debian slim stage contains no SDK and no build tools.
 
 ARG RUST_IMAGE=rust:1.100.1-bookworm
@@ -14,7 +15,21 @@ ARG BENTO4_COMMIT=b8c50a078356a1c3444ce0a8744634ed488424a4
 ARG BENTO4_SHA256=d8aee66b20b04516de724f0d2146f928d6001fc9f280f5ce14b7858bc90b7889
 ARG SOURCE_REVISION
 
-# -- Stage 1: Rust build --------------------------------------------------------
+# -- Stage 1: Web page -----------------------------------------------------------
+FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS page-build
+# The version has to be the one of wasm-bindgen in ui/Cargo.toml.
+RUN rustup target add wasm32-unknown-unknown \
+    && cargo install --locked wasm-bindgen-cli --version 0.2.130
+WORKDIR /page-source
+COPY Cargo.toml Cargo.lock build.rs ./
+COPY src/lib.rs src/main.rs ./src/
+COPY ui ./ui
+COPY scripts/build-ui.sh ./scripts/
+RUN --mount=type=cache,id=cruncharr-registry-page,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cruncharr-target-page,target=/page-source/target \
+    sh scripts/build-ui.sh
+
+# -- Stage 2: Rust build --------------------------------------------------------
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build
 ARG TARGETARCH
 ARG BUILDARCH
@@ -35,16 +50,18 @@ ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
 
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY assets ./assets
+COPY --from=page-build /page-source/assets/app ./assets/app
+COPY ui ./ui
 COPY src/ ./src/
 ARG SOURCE_REVISION
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
+RUN --mount=type=cache,id=cruncharr-registry-$TARGETARCH,target=/usr/local/cargo/registry \
     --mount=type=cache,id=cruncharr-target-$TARGETARCH,target=/src/target \
     set -eux; \
     TRIPLE="$(cat /target-triple)"; \
     SOURCE_REVISION="$SOURCE_REVISION" cargo build --release --locked --target "$TRIPLE"; \
     install -D "target/$TRIPLE/release/cruncharr" /out/cruncharr
 
-# -- Stage 2: Program that loads tracks ------------------------------------------
+# -- Stage 3: Program that loads tracks ------------------------------------------
 FROM --platform=$BUILDPLATFORM ${DOTNET_SDK_IMAGE} AS fetcher-build
 ARG TARGETARCH
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
@@ -72,7 +89,7 @@ RUN dotnet publish src/Cruncharr.Fetcher/Cruncharr.Fetcher.csproj \
         --output /out \
     && test ! -e /out/cruncharr-fetcher.dll
 
-# -- Stage 3: Native tools ----------------------------------------------------
+# -- Stage 4: Native tools ----------------------------------------------------
 # All download/build tools stay in this stage and never reach the final image.
 FROM ${DEBIAN_IMAGE} AS native-build
 ARG TARGETARCH
@@ -108,7 +125,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && cp /tmp/bento4/build/mp4decrypt /usr/local/bin/ \
     && chmod +x /usr/local/bin/mp4decrypt
 
-# -- Stage 4: Runtime ---------------------------------------------------------
+# -- Stage 5: Runtime ---------------------------------------------------------
 # No curl, xz-utils, compilers, SDK, package manager metadata, or git remain.
 FROM ${DEBIAN_IMAGE} AS runtime
 

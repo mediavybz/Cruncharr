@@ -43,7 +43,10 @@ pub fn HistoryPage() -> Element {
         let history = app.history.read();
         let filter = FILTER.read();
         let shows = history.shows.iter().flatten();
-        let mut shows: Vec<_> = shows.filter(|show| show.has_text(&filter)).cloned().collect();
+        let mut shows: Vec<_> = shows
+            .filter(|show| show.has_text(&filter))
+            .cloned()
+            .collect();
         ORDER.read().sort(&mut shows, &rules.read());
         shows
     });
@@ -57,8 +60,16 @@ pub fn HistoryPage() -> Element {
     };
     let action = |symbol, name, run| Action { symbol, name, run };
     let sonarr_actions = vec![
-        action(icons::LINK, "Match all series", use_callback(move |()| run(match_shows(app)))),
-        action(icons::REFRESH, "Refresh Sonarr status", use_callback(move |()| run(load_anew(app)))),
+        action(
+            icons::LINK,
+            "Match all series",
+            use_callback(move |()| run(match_shows(app))),
+        ),
+        action(
+            icons::REFRESH,
+            "Refresh Sonarr status",
+            use_callback(move |()| run(load_anew(app))),
+        ),
     ];
     let maintain_actions = vec![
         action(
@@ -85,7 +96,11 @@ pub fn HistoryPage() -> Element {
         ),
     ];
     let sort_actions = vec![
-        action(icons::SORT, "Title, A to Z", use_callback(sort(Order::Title, "title"))),
+        action(
+            icons::SORT,
+            "Title, A to Z",
+            use_callback(sort(Order::Title, "title")),
+        ),
         action(
             icons::DOWNLOAD,
             "Missing episodes first",
@@ -205,7 +220,10 @@ fn Filter() -> Element {
     let filter = FILTER.read();
     let history = app.history.read();
     let shows = history.shows.iter().flatten();
-    let found: Vec<_> = shows.filter(|show| show.has_text(&filter)).take(SHOWN_IN_POPUP).collect();
+    let found: Vec<_> = shows
+        .filter(|show| show.has_text(&filter))
+        .take(SHOWN_IN_POPUP)
+        .collect();
     rsx! {
         div { class: "history-filter",
             div { class: "search-field",

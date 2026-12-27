@@ -5,7 +5,11 @@ pub fn count(count: usize, noun: &str) -> String {
 }
 
 pub fn joined(parts: &[&str], between: &str) -> String {
-    let given: Vec<_> = parts.iter().copied().filter(|part| !part.is_empty()).collect();
+    let given: Vec<_> = parts
+        .iter()
+        .copied()
+        .filter(|part| !part.is_empty())
+        .collect();
     given.join(between)
 }
 
@@ -43,13 +47,23 @@ pub fn episode(number: &str) -> String {
 /// and some titles repeat the number ("Episode 4: A Knight's Duty").
 pub fn calendar_line(number: &str, title: &str, show: &str) -> String {
     let title = title.trim();
-    let title = if title == show { "" } else { without_number(title) };
+    let title = if title == show {
+        ""
+    } else {
+        without_number(title)
+    };
     joined(&[&episode(number), title], " · ")
 }
 
 fn without_number(title: &str) -> &str {
-    let is_start = title.get(..8).is_some_and(|start| start.eq_ignore_ascii_case("episode "));
-    let rest = if is_start { title[8..].trim_start() } else { return title };
+    let is_start = title
+        .get(..8)
+        .is_some_and(|start| start.eq_ignore_ascii_case("episode "));
+    let rest = if is_start {
+        title[8..].trim_start()
+    } else {
+        return title;
+    };
     let end = rest.find(|letter: char| !letter.is_ascii_digit() && letter != '.');
     match end {
         Some(0) => title,
@@ -90,18 +104,33 @@ mod tests {
     #[test]
     fn calendar_cards_spell_out_the_number_and_the_name() {
         let line = |number, title| calendar_line(number, title, "Frieren");
-        assert_eq!(line("2", "Death Games and Demons"), "Episode 2 · Death Games and Demons");
-        assert_eq!(line("4", "Episode 4: A Knight's Duty"), "Episode 4 · A Knight's Duty");
+        assert_eq!(
+            line("2", "Death Games and Demons"),
+            "Episode 2 · Death Games and Demons"
+        );
+        assert_eq!(
+            line("4", "Episode 4: A Knight's Duty"),
+            "Episode 4 · A Knight's Duty"
+        );
         assert_eq!(line("4", "Episode 4"), "Episode 4");
         assert_eq!(line("SP1", "Frieren"), "SP1");
         assert_eq!(line("...", "Frieren"), "");
-        assert_eq!(line("3", "Episode of Bardock"), "Episode 3 · Episode of Bardock");
+        assert_eq!(
+            line("3", "Episode of Bardock"),
+            "Episode 3 · Episode of Bardock"
+        );
     }
 
     #[test]
     fn listed_episodes_name_the_show_and_the_number() {
         let line = |season| listed_episode("Sasaki and Peeps", season, "2", "23:40");
-        assert_eq!(line("Season 2"), "Sasaki and Peeps · Season 2 · Episode 2 · 23:40");
-        assert_eq!(line("SASAKI AND PEEPS Season 2"), "SASAKI AND PEEPS Season 2 · Episode 2 · 23:40");
+        assert_eq!(
+            line("Season 2"),
+            "Sasaki and Peeps · Season 2 · Episode 2 · 23:40"
+        );
+        assert_eq!(
+            line("SASAKI AND PEEPS Season 2"),
+            "SASAKI AND PEEPS Season 2 · Episode 2 · 23:40"
+        );
     }
 }

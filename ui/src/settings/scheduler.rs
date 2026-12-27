@@ -149,7 +149,10 @@ fn checks(status: &Status) -> Element {
     let last = status.last_run.as_deref().and_then(dates::moment);
     let last = last.map(|time| {
         let time = dates::written(time, Form::Full);
-        format!("Last check: {time} · {} added to queue", status.last_queued_count)
+        format!(
+            "Last check: {time} · {} added to queue",
+            status.last_queued_count
+        )
     });
     let summary = status.last_run_summary.clone().unwrap_or_default();
     rsx! {
@@ -206,7 +209,11 @@ fn RunNow() -> Element {
 #[component]
 fn Show(show: Subscription) -> Element {
     let app = use_app();
-    let Subscription { series_id: id, title, enabled } = show;
+    let Subscription {
+        series_id: id,
+        title,
+        enabled,
+    } = show;
     let backfill = use_work();
     rsx! {
         div { class: "row-item",

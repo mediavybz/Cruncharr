@@ -20,7 +20,10 @@ pub enum Dialog {
     Choice(Choice),
     Music(Vec<Music>),
     /// The episodes of a show that starts soon.
-    Show { id: String, title: String },
+    Show {
+        id: String,
+        title: String,
+    },
     History(String),
     Overrides(OverridesOf),
     Preset,

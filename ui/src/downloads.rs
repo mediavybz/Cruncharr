@@ -70,7 +70,10 @@ pub struct Totals {
 impl Item {
     /// Whether it waits for an account that may load videos.
     pub fn needs_premium(&self) -> bool {
-        matches!(self.download_progress.state, Stage::Queued | Stage::Downloading | Stage::Paused)
+        matches!(
+            self.download_progress.state,
+            Stage::Queued | Stage::Downloading | Stage::Paused
+        )
     }
 }
 
@@ -84,8 +87,15 @@ impl Progress {
         let doing = self.doing.trim();
         let retry_at = self.retry_at.as_deref().and_then(dates::moment);
         if let Some(time) = retry_at.filter(|time| *time > dates::now()) {
-            let reason = if doing.is_empty() { "Retry scheduled" } else { doing };
-            return format!("{reason} · retrying at {}", dates::written(time, Form::ExactTime));
+            let reason = if doing.is_empty() {
+                "Retry scheduled"
+            } else {
+                doing
+            };
+            return format!(
+                "{reason} · retrying at {}",
+                dates::written(time, Form::ExactTime)
+            );
         }
         if !doing.is_empty() {
             return doing.to_owned();
@@ -152,7 +162,9 @@ fn address(id: &str, action: &str) -> String {
 
 async fn pause_running(app: App) {
     let queue = app.queue.peek().clone().unwrap_or_default();
-    let running = queue.iter().filter(|item| item.download_progress.state == Stage::Downloading);
+    let running = queue
+        .iter()
+        .filter(|item| item.download_progress.state == Stage::Downloading);
     let mut paused = 0;
     for item in running {
         match http::act(&address(&item.id, "/pause")).await {
@@ -169,8 +181,13 @@ async fn pause_running(app: App) {
 /// Saves a copy on this device. A plain link could not send the key.
 async fn save_copy(app: App, id: String) {
     let saved = async {
-        let answer = http::fetch(&address(&id, "/file")).await.map_err(|failure| failure.to_string())?;
-        let header = answer.headers().get("Content-Disposition").unwrap_or_default();
+        let answer = http::fetch(&address(&id, "/file"))
+            .await
+            .map_err(|failure| failure.to_string())?;
+        let header = answer
+            .headers()
+            .get("Content-Disposition")
+            .unwrap_or_default();
         let content = answer.binary().await.map_err(|error| error.to_string())?;
         let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(content.as_slice()));
         web_sys::Blob::new_with_u8_array_sequence(&parts)
@@ -186,7 +203,13 @@ async fn save_copy(app: App, id: String) {
 fn file_name(header: &str) -> String {
     let given = |start: &str| {
         let rest = &header[header.find(start)? + start.len()..];
-        Some(rest.split(';').next().unwrap_or_default().trim().trim_matches('"'))
+        Some(
+            rest.split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .trim_matches('"'),
+        )
     };
     if let Some(name) = given("filename*=UTF-8''") {
         if let Ok(name) = urlencoding::decode(name) {
@@ -203,7 +226,10 @@ async fn change_setting(mut app: App, section: &str, name: &str, label: &str, is
     let path = format!("{section}.{name}");
     app.settings.write().set(&path, json!(is_on));
     match http::post("/api/v1/config", json!({section: {name: is_on}})).await {
-        Ok(_) => app.succeed(format!("{label} {}", if is_on { "enabled" } else { "disabled" })),
+        Ok(_) => app.succeed(format!(
+            "{label} {}",
+            if is_on { "enabled" } else { "disabled" }
+        )),
         Err(failure) => {
             app.settings.write().set(&path, json!(!is_on));
             app.fail_because("Failed to save setting", failure);
@@ -233,7 +259,11 @@ fn Figures() -> Element {
     let figure = |label: &'static str, value: fn(&Totals) -> u32| {
         let value = totals.as_ref().map(value);
         // Only counts that need attention have a colour.
-        let class = if value == Some(0) { "stat-num is-zero" } else { "stat-num" };
+        let class = if value == Some(0) {
+            "stat-num is-zero"
+        } else {
+            "stat-num"
+        };
         let id = label.to_lowercase();
         rsx! {
             div { class: "card stat-tile",
@@ -260,9 +290,18 @@ fn Figures() -> Element {
 fn Toolbar() -> Element {
     let app = use_app();
     let settings = app.settings.read();
-    let is_paused = app.totals.read().as_ref().map(|totals| totals.is_globally_paused);
+    let is_paused = app
+        .totals
+        .read()
+        .as_ref()
+        .map(|totals| totals.is_globally_paused);
     let queue = app.queue.read();
-    let has = |stage| queue.iter().flatten().any(|item| item.download_progress.state == stage);
+    let has = |stage| {
+        queue
+            .iter()
+            .flatten()
+            .any(|item| item.download_progress.state == stage)
+    };
     rsx! {
         div { class: "queue-toolbar",
             Switch {
@@ -323,9 +362,17 @@ fn Toolbar() -> Element {
 fn PauseButton(is_paused: bool) -> Element {
     let app = use_app();
     let (symbol, name, title) = if is_paused {
-        (icons::PLAY, "Resume queue", "Let queued downloads start again")
+        (
+            icons::PLAY,
+            "Resume queue",
+            "Let queued downloads start again",
+        )
     } else {
-        (icons::PAUSE, "Pause queue", "Stop the queue from starting downloads")
+        (
+            icons::PAUSE,
+            "Pause queue",
+            "Stop the queue from starting downloads",
+        )
     };
     rsx! {
         button {
@@ -372,7 +419,10 @@ fn Items() -> Element {
 fn Row(item: Item) -> Element {
     let app = use_app();
     let (episode, progress) = (&item.episode, &item.download_progress);
-    let (is_done, is_error) = (progress.state == Stage::Done, progress.state == Stage::Error);
+    let (is_done, is_error) = (
+        progress.state == Stage::Done,
+        progress.state == Stage::Error,
+    );
     let percent = if is_done { 100.0 } else { progress.percent };
     let share = if progress.is_running() && percent > 0.0 {
         format!("{percent:.0}%")
@@ -386,7 +436,11 @@ fn Row(item: Item) -> Element {
         &format::time_left(progress.seconds_left),
     ];
     let transfer = format::joined(&transfer, " · ");
-    let name = if episode.title.is_empty() { "Unknown" } else { &episode.title };
+    let name = if episode.title.is_empty() {
+        "Unknown"
+    } else {
+        &episode.title
+    };
     let bar = match progress.state {
         Stage::Done => "complete",
         Stage::Error => "error",
@@ -474,7 +528,12 @@ fn RemoveButtons(id: String, is_done: bool, is_running: bool) -> Element {
         let id = id.clone();
         move |_| {
             if browser::confirm("Remove this item from queue?") {
-                run(remove(app, address(&id, ""), "Removed from queue", "Remove failed"));
+                run(remove(
+                    app,
+                    address(&id, ""),
+                    "Removed from queue",
+                    "Remove failed",
+                ));
             }
         }
     };
@@ -531,7 +590,10 @@ mod tests {
 
     #[test]
     fn a_saved_copy_keeps_its_name() {
-        assert_eq!(file_name("attachment; filename=\"a b.mkv\"; filename*=UTF-8''a%20%C3%A9.mkv"), "a é.mkv");
+        assert_eq!(
+            file_name("attachment; filename=\"a b.mkv\"; filename*=UTF-8''a%20%C3%A9.mkv"),
+            "a é.mkv"
+        );
         assert_eq!(file_name("attachment; filename=\"100%.mkv\""), "100%.mkv");
         assert_eq!(file_name(""), "download");
     }

@@ -22,13 +22,21 @@ pub struct OverridesOf {
 
 pub fn open_for_show(mut app: App, show: &Show) {
     let path = format!("/api/v1/history/series/{}/settings", http::part(&show.id));
-    let of = OverridesOf { kind: "Series", path, overrides: show.overrides.clone() };
+    let of = OverridesOf {
+        kind: "Series",
+        path,
+        overrides: show.overrides.clone(),
+    };
     app.dialog.set(Some(Dialog::Overrides(of)));
 }
 
 pub fn open_for_season(mut app: App, season: &Season) {
     let path = format!("/api/v1/history/season/{}/settings", http::part(&season.id));
-    let of = OverridesOf { kind: "Season", path, overrides: season.overrides.clone() };
+    let of = OverridesOf {
+        kind: "Season",
+        path,
+        overrides: season.overrides.clone(),
+    };
     app.dialog.set(Some(Dialog::Overrides(of)));
 }
 

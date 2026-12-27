@@ -66,7 +66,8 @@ impl Index {
                 return;
             }
             let known = names.entry(name).or_insert(Some(place));
-            let is_same = |known: usize| series[known].sonarr_series_id == series[place].sonarr_series_id;
+            let is_same =
+                |known: usize| series[known].sonarr_series_id == series[place].sonarr_series_id;
             if !known.is_some_and(is_same) {
                 *known = None;
             }
@@ -84,11 +85,18 @@ impl Index {
         for (title, _) in editions.into_iter().filter(|(_, found)| found.is_none()) {
             by_title.insert(title, None);
         }
-        Self { series, by_id, by_title }
+        Self {
+            series,
+            by_id,
+            by_title,
+        }
     }
 
     fn find(&self, id: &str, title: &str) -> Option<&Series> {
-        let found = self.by_id.get(id).or_else(|| self.by_title.get(&plain(title)));
+        let found = self
+            .by_id
+            .get(id)
+            .or_else(|| self.by_title.get(&plain(title)));
         Some(&self.series[(*found?)?])
     }
 }
@@ -97,12 +105,18 @@ impl Index {
 fn plain(title: &str) -> String {
     let title = title.replace('&', "and").replace('×', "x");
     let letters = title.nfkd().filter(|letter| !is_combining_mark(*letter));
-    letters.flat_map(char::to_lowercase).filter(|letter| letter.is_alphanumeric()).collect()
+    letters
+        .flat_map(char::to_lowercase)
+        .filter(|letter| letter.is_alphanumeric())
+        .collect()
 }
 
 /// "Trigun (2023)" as "Trigun".
 fn without_year(title: &str) -> &str {
-    let year = title.trim_end().strip_suffix(')').and_then(|title| title.rsplit_once('('));
+    let year = title
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|title| title.rsplit_once('('));
     match year {
         Some((name, year))
             if year.len() == 4
@@ -159,15 +173,34 @@ pub struct Badge {
 }
 
 fn badge(library: &Library, id: &str, title: &str) -> Option<Badge> {
-    let new = |text, detail: &str, has_files| Badge { text, detail: detail.to_owned(), has_files };
-    let found = library.index.as_ref().and_then(|index| index.find(id, title));
+    let new = |text, detail: &str, has_files| Badge {
+        text,
+        detail: detail.to_owned(),
+        has_files,
+    };
+    let found = library
+        .index
+        .as_ref()
+        .and_then(|index| index.find(id, title));
     let Some(series) = found else {
-        let text = if library.is_matching { "Checking Sonarr…" } else { "Sonarr match unverified" };
+        let text = if library.is_matching {
+            "Checking Sonarr…"
+        } else {
+            "Sonarr match unverified"
+        };
         return library.pending.contains(id).then(|| new(text, "", false));
     };
     Some(match series.episode_file_count {
-        None => new("In Sonarr", "Series is tracked in Sonarr. Open to check episodes.", false),
-        Some(0) => new("Tracked in Sonarr", "Tracked in Sonarr; no episode files yet.", false),
+        None => new(
+            "In Sonarr",
+            "Series is tracked in Sonarr. Open to check episodes.",
+            false,
+        ),
+        Some(0) => new(
+            "Tracked in Sonarr",
+            "Tracked in Sonarr; no episode files yet.",
+            false,
+        ),
         Some(files) => {
             let detail = format!(
                 "{} in Sonarr. Open the series to check for missing episodes and languages.",
@@ -220,7 +253,11 @@ pub fn expire(mut app: App) {
 
 #[component]
 pub fn SonarrBadge(badge: Badge) -> Element {
-    let Badge { text, detail, has_files } = badge;
+    let Badge {
+        text,
+        detail,
+        has_files,
+    } = badge;
     rsx! {
         span { class: "library-badge", title: (!detail.is_empty()).then_some(detail),
             span { class: if has_files { "status-dot ok" } else { "status-dot" } }
@@ -233,7 +270,11 @@ pub fn SonarrBadge(badge: Badge) -> Element {
 pub fn LibraryBadge(id: String, title: String) -> Element {
     let app = use_app();
     // Drawn again only if this badge changes, not whenever the list was loaded.
-    let shown = use_memo(use_reactive!(|(id, title)| badge(&app.library.read(), &id, &title)));
+    let shown = use_memo(use_reactive!(|(id, title)| badge(
+        &app.library.read(),
+        &id,
+        &title
+    )));
     let shown = shown.read().clone();
     rsx! {
         span { class: "library-indicator",
@@ -274,7 +315,12 @@ mod tests {
 
     #[test]
     fn titles_and_aliases_match_without_an_id() {
-        let index = Index::new(vec![series(1, "Attack on Titan", &["Shingeki no Kyojin"], &[])]);
+        let index = Index::new(vec![series(
+            1,
+            "Attack on Titan",
+            &["Shingeki no Kyojin"],
+            &[],
+        )]);
         assert_eq!(found(&index, "G1", "Shingeki no Kyojin"), Some(1));
         assert_eq!(found(&index, "G1", "Attack on Tomorrow"), None);
     }
@@ -294,12 +340,21 @@ mod tests {
 
     #[test]
     fn a_show_whose_match_is_not_certain_is_neither_there_nor_missing() {
-        let mut library = Library { index: Some(Index::default()), ..Library::default() };
+        let mut library = Library {
+            index: Some(Index::default()),
+            ..Library::default()
+        };
         library.pending.insert("GPENDING".into());
         assert!(!library.lacks("GPENDING", "One"));
         assert!(library.lacks("GOTHER", "Two"));
-        assert_eq!(badge(&library, "GPENDING", "One").unwrap().text, "Sonarr match unverified");
+        assert_eq!(
+            badge(&library, "GPENDING", "One").unwrap().text,
+            "Sonarr match unverified"
+        );
         library.is_matching = true;
-        assert_eq!(badge(&library, "GPENDING", "One").unwrap().text, "Checking Sonarr…");
+        assert_eq!(
+            badge(&library, "GPENDING", "One").unwrap().text,
+            "Checking Sonarr…"
+        );
     }
 }

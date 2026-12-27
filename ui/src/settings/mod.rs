@@ -43,7 +43,10 @@ impl Settings {
 
     fn get(&self, path: &str) -> &Value {
         const NOTHING: &Value = &Value::Null;
-        let known = || path.split('.').try_fold(&self.known, |part, name| part.get(name));
+        let known = || {
+            path.split('.')
+                .try_fold(&self.known, |part, name| part.get(name))
+        };
         self.changed.get(path).or_else(known).unwrap_or(NOTHING)
     }
 
@@ -66,7 +69,9 @@ impl Settings {
 
     pub fn list(&self, path: &str) -> Vec<String> {
         let items = self.get(path).as_array().into_iter().flatten();
-        items.filter_map(|item| item.as_str().map(Into::into)).collect()
+        items
+            .filter_map(|item| item.as_str().map(Into::into))
+            .collect()
     }
 
     /// Takes over what is saved already.
@@ -95,7 +100,10 @@ pub async fn load(mut app: App) {
         match http::get_within::<Value>("/api/v1/config", LONGEST_LOAD).await {
             Ok(settings) => {
                 // Set if the saved settings cannot be read. The server then refuses to replace them.
-                let problem = settings["loadError"].as_str().unwrap_or_default().to_owned();
+                let problem = settings["loadError"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
                 let is_first = !app.settings.peek().is_loaded();
                 app.settings.write().known = settings;
                 app.is_connected.set(Some(true));
@@ -153,7 +161,9 @@ pub async fn save_changes(mut app: App) -> bool {
         settings.is_saving = false;
         if let Some(saved) = saved {
             settings.known = saved;
-            settings.changed.retain(|path, value| sent.get(path) != Some(value));
+            settings
+                .changed
+                .retain(|path, value| sent.get(path) != Some(value));
         }
     }
     match answer {
@@ -172,14 +182,19 @@ mod tests {
             "general": {"logMode": true},
             "download": {"partSize": 10, "softSubs": ["en-US"], "videoTitle": "a"},
         });
-        Settings { known, ..Settings::default() }
+        Settings {
+            known,
+            ..Settings::default()
+        }
     }
 
     #[test]
     fn a_change_shows_before_it_is_saved() {
         let mut settings = settings();
         assert!(settings.is_on("general.logMode"));
-        settings.changed.insert("general.logMode".into(), json!(false));
+        settings
+            .changed
+            .insert("general.logMode".into(), json!(false));
         assert!(settings.is_off("general.logMode"));
         assert_eq!(settings.list("download.softSubs"), ["en-US"]);
         assert_eq!(settings.number("download.partSize"), Some(10.0));

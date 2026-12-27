@@ -8,11 +8,11 @@ use crate::add_download::open_show;
 use crate::app::use_app;
 use crate::browser::run;
 use crate::catalog::{self, Series};
+use crate::format;
 use crate::icons::{self, icon};
 use crate::languages::LANGUAGES;
 use crate::library::{self, Library};
 use crate::widgets::{loading, title, Empty, LoadFailure, Poster, Switch};
-use crate::format;
 
 /// Cards that are added each time the end of the list comes into view.
 const BATCH: usize = 96;
@@ -46,10 +46,17 @@ impl Filter {
 /// The ratings that shows have, so that no choice leads to an empty list.
 fn ratings(series: &[Series]) -> Vec<String> {
     let codes = series.iter().flat_map(|series| &series.maturity_ratings);
-    let known: BTreeSet<_> =
-        codes.filter(|code| !code.is_empty()).map(|code| code.to_uppercase()).collect();
+    let known: BTreeSet<_> = codes
+        .filter(|code| !code.is_empty())
+        .map(|code| code.to_uppercase())
+        .collect();
     let mut known: Vec<_> = known.into_iter().collect();
-    let rank = |code: &String| RATINGS.iter().position(|known| known == code).unwrap_or(RATINGS.len());
+    let rank = |code: &String| {
+        RATINGS
+            .iter()
+            .position(|known| known == code)
+            .unwrap_or(RATINGS.len())
+    };
     known.sort_by_key(rank);
     known
 }
@@ -73,7 +80,10 @@ pub fn Browse() -> Element {
     let mut shown = use_signal(|| BATCH);
     let list = use_memo(move || {
         let (catalog, library, filter) = (app.catalog.read(), app.library.read(), FILTER.read());
-        let found = catalog.series.iter().filter(|series| filter.shows(series, &library));
+        let found = catalog
+            .series
+            .iter()
+            .filter(|series| filter.shows(series, &library));
         found.cloned().collect::<Vec<_>>()
     });
     // Another filter starts at the top, a new state of Sonarr does not.
@@ -209,7 +219,11 @@ mod tests {
 
     #[test]
     fn ratings_go_from_young_to_old() {
-        let series = [rated(&["TV-MA", "odd"]), rated(&["tv-14", "PG"]), rated(&["TV-14", ""])];
+        let series = [
+            rated(&["TV-MA", "odd"]),
+            rated(&["tv-14", "PG"]),
+            rated(&["TV-14", ""]),
+        ];
         assert_eq!(ratings(&series), ["PG", "TV-14", "TV-MA", "ODD"]);
     }
 
@@ -217,7 +231,10 @@ mod tests {
     fn a_show_needs_one_of_the_ratings_and_the_dub() {
         let library = Library::default();
         let ratings = BTreeSet::from(["TV-14".to_owned()]);
-        let mut filter = Filter { ratings, ..Filter::default() };
+        let mut filter = Filter {
+            ratings,
+            ..Filter::default()
+        };
         let mut series = rated(&["PG", "tv-14"]);
         assert!(filter.shows(&series, &library));
         assert!(!filter.shows(&rated(&["PG"]), &library));
@@ -232,7 +249,10 @@ mod tests {
 
     #[test]
     fn shows_without_episodes_stay_and_say_so() {
-        let mut series = Series { episode_count: Some(0), ..Series::default() };
+        let mut series = Series {
+            episode_count: Some(0),
+            ..Series::default()
+        };
         assert_eq!(episodes(&series), "No episodes currently listed");
         series.episode_count = Some(1);
         assert_eq!(episodes(&series), "1 episode");

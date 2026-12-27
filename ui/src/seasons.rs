@@ -57,10 +57,17 @@ pub fn Seasons() -> Element {
     let language = use_memo(move || {
         let settings = app.settings.read();
         let language = settings.text("calendar.language");
-        if language.is_empty() { "en-us".to_owned() } else { language.to_lowercase() }
+        if language.is_empty() {
+            "en-us".to_owned()
+        } else {
+            language.to_lowercase()
+        }
     });
     let mut episodes = use_resource(move || async move {
-        let path = format!("/api/v1/calendar/upcoming?language={}", http::part(&language()));
+        let path = format!(
+            "/api/v1/calendar/upcoming?language={}",
+            http::part(&language())
+        );
         http::get::<Vec<Announced>>(&path).await
     });
     let shown = match &*episodes.read() {
@@ -191,7 +198,10 @@ mod tests {
             episode("E2", None, false),
             episode("E3", Some("S1"), true),
         ]);
-        let found: Vec<_> = shows.iter().map(|show| (show.id.as_str(), show.episodes, show.has_premiere)).collect();
+        let found: Vec<_> = shows
+            .iter()
+            .map(|show| (show.id.as_str(), show.episodes, show.has_premiere))
+            .collect();
         assert_eq!(found, [("S1", 2, true), ("E2", 1, false)]);
         assert_eq!(shows[0].next.id, "E1");
     }

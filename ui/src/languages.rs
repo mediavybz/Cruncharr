@@ -51,8 +51,13 @@ pub fn name(code: &str) -> &str {
 }
 
 /// The language as the list writes it.
-pub fn find<'a>(languages: impl IntoIterator<Item = &'a String>, wanted: &str) -> Option<&'a String> {
-    languages.into_iter().find(|language| language.eq_ignore_ascii_case(wanted))
+pub fn find<'a>(
+    languages: impl IntoIterator<Item = &'a String>,
+    wanted: &str,
+) -> Option<&'a String> {
+    languages
+        .into_iter()
+        .find(|language| language.eq_ignore_ascii_case(wanted))
 }
 
 #[cfg(test)]

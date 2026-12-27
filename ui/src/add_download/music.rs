@@ -25,7 +25,9 @@ impl Music {
     /// Some answers have a list of sizes, others a list of such lists.
     fn picture(&self) -> String {
         let first = &self.images["thumbnail"][0];
-        let source = first["source"].as_str().or_else(|| first[0]["source"].as_str());
+        let source = first["source"]
+            .as_str()
+            .or_else(|| first[0]["source"].as_str());
         source.unwrap_or_default().to_owned()
     }
 }
@@ -48,7 +50,11 @@ pub fn MusicDialog(videos: Vec<Music>) -> Element {
         button { class: "header-btn", onclick: move |_| app.close_dialog(), "Close" }
     };
     let add = move |video: &Music| {
-        let title = if video.title.is_empty() { "Music Video" } else { &video.title };
+        let title = if video.title.is_empty() {
+            "Music Video"
+        } else {
+            &video.title
+        };
         let wanted = json!({
             "episodeId": video.id,
             "isMusicVideo": true,
@@ -97,9 +103,18 @@ mod tests {
 
     #[test]
     fn pictures_are_found_in_both_forms() {
-        let music = |images| Music { images, ..Music::default() };
-        assert_eq!(music(json!({"thumbnail": [{"source": "a"}]})).picture(), "a");
-        assert_eq!(music(json!({"thumbnail": [[{"source": "b"}]]})).picture(), "b");
+        let music = |images| Music {
+            images,
+            ..Music::default()
+        };
+        assert_eq!(
+            music(json!({"thumbnail": [{"source": "a"}]})).picture(),
+            "a"
+        );
+        assert_eq!(
+            music(json!({"thumbnail": [[{"source": "b"}]]})).picture(),
+            "b"
+        );
         assert_eq!(music(Value::Null).picture(), "");
     }
 }

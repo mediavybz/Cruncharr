@@ -10,6 +10,7 @@ _builds
 **/bin/
 **/obj/
 target/
+assets/app/
 artifacts/
 docker-build/
 TestResults/
@@ -24,7 +25,8 @@ widevine/
 examples/
 src/Cruncharr.Core.Tests/
 templates/
-scripts/
+scripts/*
+!scripts/build-ui.sh
 *.log
 cruncharr-image.tar
 src/publish/

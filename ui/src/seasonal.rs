@@ -10,8 +10,12 @@ use crate::widgets::{loading, title, Empty, LoadFailure, Poster};
 use crate::{dates, format, http, icons};
 
 /// Quarters of the year, as the catalog has them.
-const SEASONS: [(&str, &str); 4] =
-    [("winter", "Winter"), ("spring", "Spring"), ("summer", "Summer"), ("fall", "Fall")];
+const SEASONS: [(&str, &str); 4] = [
+    ("winter", "Winter"),
+    ("spring", "Spring"),
+    ("summer", "Summer"),
+    ("fall", "Fall"),
+];
 const LONGEST_LOAD: u32 = 40_000;
 
 fn season_of(month: u32) -> &'static str {
@@ -42,7 +46,11 @@ impl Series {
     }
 
     fn next(&self) -> String {
-        let time = self.next_air_utc.as_deref().map(dates::air_time).unwrap_or_default();
+        let time = self
+            .next_air_utc
+            .as_deref()
+            .map(dates::air_time)
+            .unwrap_or_default();
         match self.next_episode_number {
             Some(number) if time.is_empty() => format!("Next: Ep {number}"),
             Some(number) => format!("Ep {number} · {time}"),
@@ -142,7 +150,10 @@ mod tests {
     #[test]
     fn seasons_follow_the_quarters_of_the_year() {
         let months = [0, 2, 3, 8, 9, 11].map(season_of);
-        assert_eq!(months, ["winter", "winter", "spring", "summer", "fall", "fall"]);
+        assert_eq!(
+            months,
+            ["winter", "winter", "spring", "summer", "fall", "fall"]
+        );
     }
 
     #[test]

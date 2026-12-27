@@ -65,7 +65,11 @@ struct Episode {
 
 impl Episode {
     fn show(&self) -> &str {
-        if self.series_title.is_empty() { &self.season_name } else { &self.series_title }
+        if self.series_title.is_empty() {
+            &self.season_name
+        } else {
+            &self.series_title
+        }
     }
 
     fn is_out(&self) -> bool {
@@ -90,7 +94,11 @@ impl Episode {
 fn join_languages(episodes: &[Episode]) -> Vec<Episode> {
     let mut joined: Vec<Episode> = Vec::new();
     let show = |episode: &Episode| {
-        let id = if episode.series_id.is_empty() { episode.show() } else { &episode.series_id };
+        let id = if episode.series_id.is_empty() {
+            episode.show()
+        } else {
+            &episode.series_id
+        };
         id.to_owned()
     };
     for episode in episodes {
@@ -111,11 +119,15 @@ fn join_languages(episodes: &[Episode]) -> Vec<Episode> {
         if episode.is_in_history {
             entry.is_in_history = true;
             entry.show_history_mark = episode.show_history_mark;
-            entry.history_download_state.clone_from(&episode.history_download_state);
+            entry
+                .history_download_state
+                .clone_from(&episode.history_download_state);
         }
     }
     for entry in &mut joined {
-        entry.languages.sort_by_key(|code| (code != "ja-JP", code.clone()));
+        entry
+            .languages
+            .sort_by_key(|code| (code != "ja-JP", code.clone()));
     }
     joined
 }
@@ -123,7 +135,9 @@ fn join_languages(episodes: &[Episode]) -> Vec<Episode> {
 /// The language to ask for: the one of the filter, or else the preferred one if there is a dub.
 fn dub(filter: &str, offered: &[String], preferred: &str) -> String {
     if filter != ALL {
-        return languages::find(offered, filter).map_or(filter, String::as_str).to_owned();
+        return languages::find(offered, filter)
+            .map_or(filter, String::as_str)
+            .to_owned();
     }
     let found = languages::find(offered, preferred).or(offered.first());
     found.cloned().unwrap_or_default()
@@ -131,7 +145,9 @@ fn dub(filter: &str, offered: &[String], preferred: &str) -> String {
 
 /// Older versions saved other filters, which now mean "all languages".
 fn checked_filter(saved: &str) -> &'static str {
-    let known = LANGUAGES.iter().find(|(code, _)| code.eq_ignore_ascii_case(saved));
+    let known = LANGUAGES
+        .iter()
+        .find(|(code, _)| code.eq_ignore_ascii_case(saved));
     known.map_or(ALL, |(code, _)| code)
 }
 
@@ -147,7 +163,11 @@ pub fn Calendar() -> Element {
     let language = use_memo(move || {
         let settings = app.settings.read();
         let language = settings.text("history.lang");
-        if language.is_empty() { "en-US".to_owned() } else { language.to_owned() }
+        if language.is_empty() {
+            "en-US".to_owned()
+        } else {
+            language.to_owned()
+        }
     });
     let mut is_forced = use_signal(|| false);
     let mut week = use_resource(move || {
@@ -173,7 +193,9 @@ pub fn Calendar() -> Element {
             Some(Ok(week)) => {
                 let episodes = week.days.iter().flat_map(|day| &day.episodes);
                 let unnamed = episodes.filter(|episode| episode.has_generic_name());
-                unnamed.map(|episode| (episode.series_id.clone(), episode.audio_locale.clone())).collect()
+                unnamed
+                    .map(|episode| (episode.series_id.clone(), episode.audio_locale.clone()))
+                    .collect()
             }
             _ => return,
         };
@@ -264,12 +286,19 @@ async fn load_titles(shows: HashMap<String, String>) {
     struct Listing {
         list: Vec<Listed>,
     }
-    let unknown: Vec<_> =
-        shows.into_iter().filter(|(id, _)| !TITLES.peek().contains_key(id)).collect();
+    let unknown: Vec<_> = shows
+        .into_iter()
+        .filter(|(id, _)| !TITLES.peek().contains_key(id))
+        .collect();
     let requests = unknown.into_iter().map(|(id, language)| async move {
-        let path =
-            format!("/api/v1/series/{}/list?dubLang={}", http::part(&id), http::part(&language));
-        let listing = http::get_within::<Listing>(&path, LONGEST_TITLE_LOAD).await.ok()?;
+        let path = format!(
+            "/api/v1/series/{}/list?dubLang={}",
+            http::part(&id),
+            http::part(&language)
+        );
+        let listing = http::get_within::<Listing>(&path, LONGEST_TITLE_LOAD)
+            .await
+            .ok()?;
         let titles = listing.list.into_iter().map(|listed| listed.series_title);
         Some((id, titles.into_iter().find(|title| !title.is_empty())?))
     });
@@ -283,7 +312,11 @@ async fn load_titles(shows: HashMap<String, String>) {
 fn DayColumn(day: Day, filter: &'static str) -> Element {
     let date = dates::moment(&day.date);
     let is_today = date.is_some_and(dates::is_today);
-    let episodes = if filter == ALL { join_languages(&day.episodes) } else { day.episodes.clone() };
+    let episodes = if filter == ALL {
+        join_languages(&day.episodes)
+    } else {
+        day.episodes.clone()
+    };
     rsx! {
         div {
             class: if is_today { "calendar-day today" } else { "calendar-day" },
@@ -325,15 +358,23 @@ fn Card(episode: Episode, filter: &'static str) -> Element {
     let dub = {
         let (settings, account) = (app.settings.read(), app.account.read());
         let preferred = settings.text("download.defaultAudio");
-        let preferred =
-            if preferred.is_empty() { &account.preferred_audio_language } else { preferred };
+        let preferred = if preferred.is_empty() {
+            &account.preferred_audio_language
+        } else {
+            preferred
+        };
         dub(filter, &offered, preferred)
     };
     let titles = TITLES.read();
-    let show = titles.get(&episode.series_id).filter(|_| episode.has_generic_name());
+    let show = titles
+        .get(&episode.series_id)
+        .filter(|_| episode.has_generic_name());
     let show = show.map_or(episode.show(), String::as_str).to_owned();
-    let line =
-        format::calendar_line(&episode.episode_number, &episode.title, &episode.series_title);
+    let line = format::calendar_line(
+        &episode.episode_number,
+        &episode.title,
+        &episode.series_title,
+    );
     let time = dates::moment(&episode.air_date).map(|time| dates::written(time, Form::Time));
     let needs_premium =
         episode.is_premium_only && !episode.is_upcoming && !app.account.read().has_premium;
@@ -423,7 +464,11 @@ fn history_mark(state: &str) -> Element {
         "NotDownloaded" => "Not downloaded",
         _ => "",
     };
-    let state = if state.is_empty() { "none".to_owned() } else { state.to_lowercase() };
+    let state = if state.is_empty() {
+        "none".to_owned()
+    } else {
+        state.to_lowercase()
+    };
     rsx! {
         span { class: "calendar-history-mark mark-{state}", title }
     }
@@ -495,9 +540,17 @@ mod tests {
     #[test]
     fn names_that_only_say_the_season_are_recognised() {
         let is_generic = |name: &str| {
-            Episode { series_title: name.into(), ..Episode::default() }.has_generic_name()
+            Episode {
+                series_title: name.into(),
+                ..Episode::default()
+            }
+            .has_generic_name()
         };
-        assert!(["Season 2", "Specials", "season 1 (English Dub)"].into_iter().all(is_generic));
-        assert!(!["Season of Love", "Frieren", "Special A", ""].into_iter().any(is_generic));
+        assert!(["Season 2", "Specials", "season 1 (English Dub)"]
+            .into_iter()
+            .all(is_generic));
+        assert!(!["Season of Love", "Frieren", "Special A", ""]
+            .into_iter()
+            .any(is_generic));
     }
 }

@@ -44,7 +44,8 @@ pub async fn check(mut app: App) {
     let Ok(preferences) = http::get::<Preferences>("/api/v1/language-prefs").await else {
         return;
     };
-    let is_new = preferences.suggestion.is_some() && app.suggestion.peek().made != preferences.suggestion;
+    let is_new =
+        preferences.suggestion.is_some() && app.suggestion.peek().made != preferences.suggestion;
     if is_new {
         let mut suggestion = app.suggestion.write();
         suggestion.offered = preferences.suggestion.clone();
@@ -54,7 +55,12 @@ pub async fn check(mut app: App) {
 
 pub async fn enable(mut app: App, is_enabled: bool) {
     app.suggestion.write().is_enabled = is_enabled;
-    match http::post("/api/v1/language-prefs/enabled", json!({"enabled": is_enabled})).await {
+    match http::post(
+        "/api/v1/language-prefs/enabled",
+        json!({"enabled": is_enabled}),
+    )
+    .await
+    {
         Ok(_) if is_enabled => app.succeed("Adaptive language defaults on"),
         Ok(_) => app.succeed("Adaptive language defaults off"),
         Err(failure) => {
@@ -78,7 +84,10 @@ async fn answer(app: App, offer: Offer, action: &'static str) {
         Ok(_) if action == "accept" => {
             settings::load(app).await;
             let kind = kind(&offer);
-            app.succeed(format!("{} is now your default {kind}", languages::name(&offer.locale)));
+            app.succeed(format!(
+                "{} is now your default {kind}",
+                languages::name(&offer.locale)
+            ));
         }
         Ok(_) => {}
         Err(failure) => app.fail_because("The answer was not saved", failure),

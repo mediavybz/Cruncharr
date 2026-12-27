@@ -38,7 +38,10 @@ enum Content {
     Show(Show),
     /// The catalog has the show, but no episodes for this account or region.
     Unavailable,
-    Failed { series: String, target: Option<Target> },
+    Failed {
+        series: String,
+        target: Option<Target>,
+    },
 }
 
 #[derive(Default)]
@@ -82,7 +85,10 @@ pub async fn open_show(mut app: App, series: String, target: Option<Target>) {
         return;
     }
     let visit = app.selection.write().begin(Content::Loading);
-    let audio = target.as_ref().map(|target| target.audio.as_str()).unwrap_or_default();
+    let audio = target
+        .as_ref()
+        .map(|target| target.audio.as_str())
+        .unwrap_or_default();
     let mut dubs = app.settings.peek().list("download.dubLanguages");
     if dubs.is_empty() {
         dubs.push("ja-JP".into());
@@ -90,8 +96,15 @@ pub async fn open_show(mut app: App, series: String, target: Option<Target>) {
     if !audio.is_empty() && languages::find(&dubs, audio).is_none() {
         dubs.push(audio.to_owned());
     }
-    let wanted: Vec<_> = dubs.iter().map(|dub| format!("dubLang={}", http::part(dub))).collect();
-    let path = format!("/api/v1/series/{}/list?{}", http::part(&series), wanted.join("&"));
+    let wanted: Vec<_> = dubs
+        .iter()
+        .map(|dub| format!("dubLang={}", http::part(dub)))
+        .collect();
+    let path = format!(
+        "/api/v1/series/{}/list?{}",
+        http::part(&series),
+        wanted.join("&")
+    );
     // The account is asked for as well, in case its language was changed on the website.
     let (listing, ()) = join(http::get::<Listing>(&path), account::load_anew(app)).await;
     if app.selection.peek().visit != visit {
@@ -103,7 +116,11 @@ pub async fn open_show(mut app: App, series: String, target: Option<Target>) {
             if let Some(Err(reason)) = target.map(|target| show.choose(&target.episode)) {
                 app.inform(reason);
             }
-            if show.is_empty() { Content::Unavailable } else { Content::Show(show) }
+            if show.is_empty() {
+                Content::Unavailable
+            } else {
+                Content::Show(show)
+            }
         }
         Err(Failure { status: 404, .. }) => Content::Unavailable,
         Err(failure) => {
@@ -118,12 +135,25 @@ fn preferred(app: App, asked_for: &str) -> Preferred {
     let (account, settings) = (app.account.peek(), app.settings.peek());
     let choices = [
         (asked_for, "the episode you opened"),
-        (&account.preferred_audio_language, "your Crunchyroll account"),
-        (settings.text("download.defaultAudio"), "Settings → Default Audio"),
+        (
+            &account.preferred_audio_language,
+            "your Crunchyroll account",
+        ),
+        (
+            settings.text("download.defaultAudio"),
+            "Settings → Default Audio",
+        ),
         ("ja-JP", "the app default"),
     ];
-    let (code, source) = choices.into_iter().find(|(code, _)| !code.is_empty()).unwrap_or_default();
-    Preferred { code: code.to_owned(), source, is_required: !asked_for.is_empty() }
+    let (code, source) = choices
+        .into_iter()
+        .find(|(code, _)| !code.is_empty())
+        .unwrap_or_default();
+    Preferred {
+        code: code.to_owned(),
+        source,
+        is_required: !asked_for.is_empty(),
+    }
 }
 
 /// An episode as the server describes it for the queue.
@@ -184,7 +214,9 @@ async fn queue_items(show: &Show) -> Result<Vec<QueueItem>, String> {
         });
         http::post("/api/v1/series/item-select-multi-dub", wanted).await
     });
-    let answers = try_join_all(requests).await.map_err(|failure| failure.to_string())?;
+    let answers = try_join_all(requests)
+        .await
+        .map_err(|failure| failure.to_string())?;
     let mut items: Vec<_> = answers
         .iter()
         .filter_map(Value::as_object)
@@ -196,7 +228,9 @@ async fn queue_items(show: &Show) -> Result<Vec<QueueItem>, String> {
         item.compare(other).then(place.cmp(other_place))
     });
     if items.is_empty() {
-        return Err("No episodes matched the selection. Check the selected audio languages.".into());
+        return Err(
+            "No episodes matched the selection. Check the selected audio languages.".into(),
+        );
     }
     Ok(items.into_iter().map(|(_, item)| item).collect())
 }
@@ -386,7 +420,10 @@ fn choose_all(mut app: App, is_on: bool) {
     let language = languages::name(&show.preferred.code).to_owned();
     drop(selection);
     if missing > 0 {
-        app.inform(format!("{} without {language} audio", format::count(missing, "episode")));
+        app.inform(format!(
+            "{} without {language} audio",
+            format::count(missing, "episode")
+        ));
     }
 }
 
@@ -478,7 +515,9 @@ fn EpisodeRow(
             if !show.toggle(&episode) {
                 let language = languages::name(&show.preferred.code).to_owned();
                 drop(selection);
-                app.inform(format!("{language} audio is not available for this episode"));
+                app.inform(format!(
+                    "{language} audio is not available for this episode"
+                ));
             }
         }
     };
@@ -550,7 +589,11 @@ mod tests {
     use super::*;
 
     fn item(season: &str, number: &str) -> QueueItem {
-        QueueItem { season: season.into(), episode_number: number.into(), ..QueueItem::default() }
+        QueueItem {
+            season: season.into(),
+            episode_number: number.into(),
+            ..QueueItem::default()
+        }
     }
 
     #[test]
@@ -564,8 +607,10 @@ mod tests {
             item("1", "2"),
         ];
         items.sort_by(QueueItem::compare);
-        let order: Vec<_> =
-            items.iter().map(|item| format!("{}x{}", item.season, item.episode_number)).collect();
+        let order: Vec<_> = items
+            .iter()
+            .map(|item| format!("{}x{}", item.season, item.episode_number))
+            .collect();
         assert_eq!(order, ["1x2", "1x9.5", "1x10", "1xSP1", "1xSP2", "2x1"]);
     }
 

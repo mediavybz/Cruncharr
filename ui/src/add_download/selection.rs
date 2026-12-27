@@ -97,7 +97,11 @@ impl Episode {
 
     /// Whether the id belongs to the episode in any of its languages.
     fn has_id(&self, id: &str) -> bool {
-        let is_id = |value: &Value| value.as_str().is_some_and(|known| known.eq_ignore_ascii_case(id));
+        let is_id = |value: &Value| {
+            value
+                .as_str()
+                .is_some_and(|known| known.eq_ignore_ascii_case(id))
+        };
         variants(&self.data).any(|variant| {
             let item = &variant["item"];
             let mut versions = item["versions"].as_array().into_iter().flatten();
@@ -110,7 +114,11 @@ impl Episode {
     fn default_dubs(&self, preferred: &Preferred) -> BTreeSet<String> {
         let codes = || self.dubs.iter().map(|dub| &dub.code);
         let first = codes().next().filter(|_| !preferred.is_required);
-        languages::find(codes(), &preferred.code).or(first).cloned().into_iter().collect()
+        languages::find(codes(), &preferred.code)
+            .or(first)
+            .cloned()
+            .into_iter()
+            .collect()
     }
 }
 
@@ -122,7 +130,12 @@ fn dubs(data: &Value) -> Vec<Dub> {
     let mut dubs: Vec<Dub> = Vec::new();
     for variant in variants(data) {
         let (language, item) = (&variant["lang"], &variant["item"]);
-        let text = |value: &Value| value.as_str().filter(|text| !text.is_empty()).map(str::to_owned);
+        let text = |value: &Value| {
+            value
+                .as_str()
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+        };
         let Some(code) = text(&language["crLocale"]).or(text(&item["audio_locale"])) else {
             continue;
         };
@@ -131,7 +144,11 @@ fn dubs(data: &Value) -> Vec<Dub> {
         }
         // Crunchyroll sends "und" when it has not set the language of an episode.
         let name = text(&language["name"]).unwrap_or_else(|| code.clone());
-        let name = if name == "und" { "Unknown".into() } else { name };
+        let name = if name == "und" {
+            "Unknown".into()
+        } else {
+            name
+        };
         dubs.push(Dub { code, name });
     }
     dubs
@@ -184,7 +201,11 @@ impl Show {
         let season = episodes.iter().map(|episode| &episode.listed.season_id);
         let mut show = Self {
             id,
-            season: season.into_iter().find(|id| !id.is_empty()).cloned().unwrap_or_default(),
+            season: season
+                .into_iter()
+                .find(|id| !id.is_empty())
+                .cloned()
+                .unwrap_or_default(),
             preferred,
             episodes,
             ..Self::default()
@@ -204,7 +225,12 @@ impl Show {
 
     /// Chooses the episode with this id. Says why if that does not work.
     pub fn choose(&mut self, id: &str) -> Result<(), String> {
-        let Some(episode) = self.episodes.iter().find(|episode| episode.has_id(id)).cloned() else {
+        let Some(episode) = self
+            .episodes
+            .iter()
+            .find(|episode| episode.has_id(id))
+            .cloned()
+        else {
             return Err("Opened the series, but it does not list that episode".into());
         };
         let key = &episode.listed.key;
@@ -225,9 +251,20 @@ impl Show {
             if id.is_empty() || seasons.iter().any(|season| season.id == id) {
                 continue;
             }
-            let title = if listed.season_title.is_empty() { "Untitled season" } else { &listed.season_title };
-            let edition = listed.edition.as_ref().map(|edition| format!(" — {}", edition.label));
-            let name = format!("Season {} · {title}{}", listed.season, edition.unwrap_or_default());
+            let title = if listed.season_title.is_empty() {
+                "Untitled season"
+            } else {
+                &listed.season_title
+            };
+            let edition = listed
+                .edition
+                .as_ref()
+                .map(|edition| format!(" — {}", edition.label));
+            let name = format!(
+                "Season {} · {title}{}",
+                listed.season,
+                edition.unwrap_or_default()
+            );
             seasons.push(Season { id, name });
         }
         seasons
@@ -235,7 +272,8 @@ impl Show {
 
     /// The episodes of the season that is shown.
     pub fn visible(&self) -> impl Iterator<Item = &Episode> {
-        let is_shown = |episode: &&Episode| self.season.is_empty() || episode.listed.season_id == self.season;
+        let is_shown =
+            |episode: &&Episode| self.season.is_empty() || episode.listed.season_id == self.season;
         self.episodes.iter().filter(is_shown)
     }
 
@@ -263,7 +301,9 @@ impl Show {
     /// Whether all shown episodes are chosen.
     pub fn is_all_chosen(&self) -> bool {
         self.visible().next().is_some()
-            && self.visible().all(|episode| self.is_chosen(&episode.listed.key))
+            && self
+                .visible()
+                .all(|episode| self.is_chosen(&episode.listed.key))
     }
 
     /// Chooses an episode with its languages. `false` if it does not have the required one.
@@ -337,8 +377,11 @@ impl Show {
     /// Switches a language for every shown episode that has it.
     pub fn set_dub_everywhere(&mut self, code: &str, is_on: bool) {
         let has_it = |episode: &&Episode| episode.dubs.iter().any(|dub| dub.code == code);
-        let keys: Vec<_> =
-            self.visible().filter(has_it).map(|episode| episode.listed.key.clone()).collect();
+        let keys: Vec<_> = self
+            .visible()
+            .filter(has_it)
+            .map(|episode| episode.listed.key.clone())
+            .collect();
         for key in keys {
             self.set_dub(&key, code, is_on);
         }
@@ -347,7 +390,10 @@ impl Show {
     /// What is chosen. The server applies one list of languages to all episodes of a request.
     pub fn groups(&self) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
-        let chosen = self.episodes.iter().filter(|episode| self.is_chosen(&episode.listed.key));
+        let chosen = self
+            .episodes
+            .iter()
+            .filter(|episode| self.is_chosen(&episode.listed.key));
         for episode in chosen.filter(|episode| !episode.data.is_null()) {
             let key = &episode.listed.key;
             let mut dubs: Vec<_> = self.dubs_of(key).into_iter().collect();
@@ -356,17 +402,25 @@ impl Show {
             }
             let known = groups.iter().position(|group| group.dubs == dubs);
             let place = known.unwrap_or_else(|| {
-                groups.push(Group { dubs, episodes: BTreeMap::new() });
+                groups.push(Group {
+                    dubs,
+                    episodes: BTreeMap::new(),
+                });
                 groups.len() - 1
             });
-            groups[place].episodes.insert(key.clone(), episode.data.clone());
+            groups[place]
+                .episodes
+                .insert(key.clone(), episode.data.clone());
         }
         groups
     }
 
     /// The place of an episode in the list.
     pub fn place(&self, key: &str) -> usize {
-        let place = self.episodes.iter().position(|episode| episode.listed.key == key);
+        let place = self
+            .episodes
+            .iter()
+            .position(|episode| episode.listed.key == key);
         place.unwrap_or(usize::MAX)
     }
 }
@@ -397,7 +451,11 @@ mod tests {
     }
 
     fn show(code: &str, is_required: bool) -> Show {
-        let preferred = Preferred { code: code.into(), is_required, ..Preferred::default() };
+        let preferred = Preferred {
+            code: code.into(),
+            is_required,
+            ..Preferred::default()
+        };
         Show::new("SHOW".into(), listing(), preferred)
     }
 
@@ -416,9 +474,16 @@ mod tests {
     #[test]
     fn a_required_language_is_not_replaced_by_another() {
         let mut show = show("en-US", true);
-        assert_eq!(show.choose_all(), 1, "the second episode has no English dub");
+        assert_eq!(
+            show.choose_all(),
+            1,
+            "the second episode has no English dub"
+        );
         assert!(show.is_chosen("E1") && !show.is_chosen("E2"));
-        assert!(show.choose("G2ja-JP").unwrap_err().starts_with("English audio"));
+        assert!(show
+            .choose("G2ja-JP")
+            .unwrap_err()
+            .starts_with("English audio"));
     }
 
     #[test]
@@ -452,8 +517,16 @@ mod tests {
     #[test]
     fn a_language_is_switched_where_there_is_one() {
         let mut show = show("ja-JP", false);
-        let state = |show: &Show| show.shared_dubs().into_iter().map(|(dub, is_on)| (dub.name, is_on)).collect::<Vec<_>>();
-        assert_eq!(state(&show), [("Japanese".to_owned(), true), ("English".to_owned(), false)]);
+        let state = |show: &Show| {
+            show.shared_dubs()
+                .into_iter()
+                .map(|(dub, is_on)| (dub.name, is_on))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            state(&show),
+            [("Japanese".to_owned(), true), ("English".to_owned(), false)]
+        );
         show.set_dub_everywhere("en-US", true);
         assert_eq!(codes(&show, "E1"), ["en-US", "ja-JP"]);
         assert_eq!(codes(&show, "E2"), ["ja-JP"]);
@@ -477,7 +550,10 @@ mod tests {
     #[test]
     fn only_web_pages_are_linked_as_a_source() {
         let source = |address: &str| {
-            let edition = Edition { source_url: Some(address.into()), ..Edition::default() };
+            let edition = Edition {
+                source_url: Some(address.into()),
+                ..Edition::default()
+            };
             edition.source().is_some()
         };
         assert!(source("https://example.com/a"));

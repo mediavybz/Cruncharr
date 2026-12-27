@@ -1,6 +1,6 @@
 #!/bin/sh
 # Builds the web page into assets/app, from where the server takes it. Another folder can be given.
-# Needs the target wasm32-unknown-unknown and the version of wasm-bindgen-cli named in ui/Cargo.toml.
+# docs/development.md says what it needs.
 set -eu
 cd "$(dirname "$0")/.."
 folder="${1:-assets/app}"
@@ -16,6 +16,7 @@ flags="$flags$between--remap-path-prefix=$here=/cruncharr"
 CARGO_ENCODED_RUSTFLAGS="$flags" \
     cargo build --locked --profile web --target wasm32-unknown-unknown -p cruncharr-ui
 
+rm -rf "$folder/snippets"
 PATH="$PWD/target/tools/bin:$PATH"
 program="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/web/cruncharr-ui.wasm"
 wasm-bindgen "$program" --target web --no-typescript --out-dir "$folder" --out-name cruncharr

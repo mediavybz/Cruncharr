@@ -50,7 +50,11 @@ impl Series {
     }
 
     pub fn picture(&self) -> String {
-        let address = if self.cover_art_url.is_empty() { &self.thumbnail_url } else { &self.cover_art_url };
+        let address = if self.cover_art_url.is_empty() {
+            &self.thumbnail_url
+        } else {
+            &self.cover_art_url
+        };
         address.clone()
     }
 }
@@ -102,7 +106,11 @@ fn find(series: &[Series], text: &str) -> Vec<Series> {
         })
         .collect();
     found.sort_by(|(one, _), (other, _)| one.cmp(other));
-    found.into_iter().take(FOUND_AT_MOST).map(|(_, series)| series.clone()).collect()
+    found
+        .into_iter()
+        .take(FOUND_AT_MOST)
+        .map(|(_, series)| series.clone())
+        .collect()
 }
 
 /// What this tab still knows from before it was reloaded.
@@ -121,7 +129,11 @@ pub async fn load(mut app: App) {
         return;
     }
     if let Some(kept) = restore() {
-        app.catalog.set(Catalog { series: kept.series, loaded_at: kept.cached_at, ..Catalog::default() });
+        app.catalog.set(Catalog {
+            series: kept.series,
+            loaded_at: kept.cached_at,
+            ..Catalog::default()
+        });
         return;
     }
     app.catalog.write().is_loading = true;
@@ -139,11 +151,18 @@ pub async fn load(mut app: App) {
             return;
         }
     };
-    let kept = Kept { cached_at: now(), series };
+    let kept = Kept {
+        cached_at: now(),
+        series,
+    };
     if let Ok(text) = serde_json::to_string(&kept) {
         browser::keep(KEPT_AS, Some(&text));
     }
-    *catalog = Catalog { series: kept.series, loaded_at: kept.cached_at, ..Catalog::default() };
+    *catalog = Catalog {
+        series: kept.series,
+        loaded_at: kept.cached_at,
+        ..Catalog::default()
+    };
 }
 
 pub async fn load_again(mut app: App) {
@@ -163,7 +182,10 @@ mod tests {
     use super::*;
 
     fn titles(text: &str) -> Vec<String> {
-        let named = |title: &str| Series { title: title.into(), ..Series::default() };
+        let named = |title: &str| Series {
+            title: title.into(),
+            ..Series::default()
+        };
         let series = [
             named("My Hero Academia: Vigilantes"),
             named("The Hero"),
@@ -171,12 +193,20 @@ mod tests {
             named("Heroines"),
             named("Naruto"),
         ];
-        find(&series, text).into_iter().map(|series| series.title).collect()
+        find(&series, text)
+            .into_iter()
+            .map(|series| series.title)
+            .collect()
     }
 
     #[test]
     fn the_closest_titles_come_first() {
-        let expected = ["Hero", "Heroines", "My Hero Academia: Vigilantes", "The Hero"];
+        let expected = [
+            "Hero",
+            "Heroines",
+            "My Hero Academia: Vigilantes",
+            "The Hero",
+        ];
         assert_eq!(titles(" hero "), expected);
     }
 

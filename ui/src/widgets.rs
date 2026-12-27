@@ -11,11 +11,18 @@ use crate::library::{Badge, LibraryBadge, SonarrBadge};
 /// Pictures of Crunchyroll come through the server, which keeps them.
 fn picture_address(address: &str) -> Option<String> {
     let lower = address.to_ascii_lowercase();
-    if !["https:", "http:", "//", "data:image/"].iter().any(|start| lower.starts_with(start)) {
+    if !["https:", "http:", "//", "data:image/"]
+        .iter()
+        .any(|start| lower.starts_with(start))
+    {
         return None;
     }
-    let host = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"));
-    let host = host.and_then(|rest| rest.split('/').next()).unwrap_or_default();
+    let host = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"));
+    let host = host
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or_default();
     if host == "crunchyroll.com" || host.ends_with(".crunchyroll.com") {
         return Some(format!("/api/v1/images?url={}", http::part(address)));
     }
@@ -298,8 +305,14 @@ mod tests {
             address("https://www.crunchyroll.com/a b.png"),
             "/api/v1/images?url=https%3A%2F%2Fwww.crunchyroll.com%2Fa%20b.png"
         );
-        assert_eq!(address("https://notcrunchyroll.com/a.png"), "https://notcrunchyroll.com/a.png");
-        assert_eq!(address("https://s4.anilist.co/a.jpg"), "https://s4.anilist.co/a.jpg");
+        assert_eq!(
+            address("https://notcrunchyroll.com/a.png"),
+            "https://notcrunchyroll.com/a.png"
+        );
+        assert_eq!(
+            address("https://s4.anilist.co/a.jpg"),
+            "https://s4.anilist.co/a.jpg"
+        );
         assert_eq!(address("javascript:alert(1)"), "");
         assert_eq!(address(""), "");
     }

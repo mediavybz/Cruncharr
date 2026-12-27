@@ -135,8 +135,14 @@ mod tests {
     #[test]
     fn a_failure_names_the_reason_the_server_gave() {
         let failure = |status, body| Failure { status, body }.to_string();
-        assert_eq!(failure(409, json!({"message": "Already running", "error": "x"})), "Already running");
-        assert_eq!(failure(500, json!({"message": "", "error": "Sonarr is down"})), "Sonarr is down");
+        assert_eq!(
+            failure(409, json!({"message": "Already running", "error": "x"})),
+            "Already running"
+        );
+        assert_eq!(
+            failure(500, json!({"message": "", "error": "Sonarr is down"})),
+            "Sonarr is down"
+        );
         assert_eq!(failure(502, Value::Null), "HTTP 502");
         assert_eq!(failure(0, Value::Null), "Cruncharr cannot be reached");
     }

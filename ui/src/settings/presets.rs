@@ -94,12 +94,23 @@ impl Preset {
 }
 
 fn command(answer: &Value) -> String {
-    let arguments = answer["arguments"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let arguments = answer["arguments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str);
     let quoted = arguments.map(|argument| {
         let has_blank = argument.contains(char::is_whitespace);
-        if has_blank { json!(argument).to_string() } else { argument.to_owned() }
+        if has_blank {
+            json!(argument).to_string()
+        } else {
+            argument.to_owned()
+        }
     });
-    std::iter::once("ffmpeg".to_owned()).chain(quoted).collect::<Vec<_>>().join(" ")
+    std::iter::once("ffmpeg".to_owned())
+        .chain(quoted)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[component]
@@ -108,8 +119,7 @@ pub fn PresetDialog() -> Element {
     let mut preset = use_signal(Preset::default);
     // The preset the form was filled with, and a number that is new each time it is filled.
     let mut opened = use_signal(|| (String::new(), 0));
-    let mut presets =
-        use_resource(|| http::get::<Vec<Preset>>("/api/v1/encoding/presets/all"));
+    let mut presets = use_resource(|| http::get::<Vec<Preset>>("/api/v1/encoding/presets/all"));
     // A change drops the request for the text before it.
     let preview = use_resource(move || {
         let mut preset = preset.read().trimmed();
@@ -132,7 +142,11 @@ pub fn PresetDialog() -> Element {
         } else {
             with.preset_name.clone()
         };
-        preset.set(Preset { preset_name: name, built_in: false, ..with });
+        preset.set(Preset {
+            preset_name: name,
+            built_in: false,
+            ..with
+        });
     };
     let save = move |_| async move {
         let wanted = preset.peek().trimmed();
@@ -226,7 +240,9 @@ pub fn PresetDialog() -> Element {
 #[component]
 fn PresetForm(preset: Signal<Preset>, children: Element) -> Element {
     let shown = preset.read();
-    let known = RESOLUTIONS.iter().any(|(value, _)| *value == shown.resolution);
+    let known = RESOLUTIONS
+        .iter()
+        .any(|(value, _)| *value == shown.resolution);
     let own = (!known).then(|| shown.resolution.clone());
     type Part = fn(&mut Preset) -> &mut String;
     let text = |label: &str, example: &str, value: &str, part: Part| {
@@ -300,7 +316,10 @@ mod tests {
     #[test]
     fn blank_lines_are_not_sent() {
         let parameters = [" -map 0 ", "", "-preset 5"].map(str::to_owned).to_vec();
-        let preset = Preset { additional_parameters: parameters, ..Preset::default() };
+        let preset = Preset {
+            additional_parameters: parameters,
+            ..Preset::default()
+        };
         let sent = json!(preset.trimmed());
         assert_eq!(sent["additionalParameters"], json!(["-map 0", "-preset 5"]));
         assert!(sent.get("builtIn").is_none());

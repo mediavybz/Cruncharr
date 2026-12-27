@@ -191,7 +191,7 @@ fn text_with_quotes_stays_in_one_argument() {
 
 /// Needs FFmpeg, which the image contains.
 #[tokio::test]
-async fn ffmpeg_makes_files_with_all_tracks() {
+async fn the_real_programs_make_files_with_all_tracks() {
     let folder = tempfile::tempdir().unwrap();
     let at = |name: &str| folder.path().join(name);
     let make = async |source: &str, name: &str| {
@@ -239,6 +239,7 @@ async fn ffmpeg_makes_files_with_all_tracks() {
             start_ms: 0,
             title: "Episode".into(),
         }],
+        description: Some("Tea & <cakes>".into()),
         ..Parts::default()
     };
     let settings = settings();
@@ -248,13 +249,23 @@ async fn ffmpeg_makes_files_with_all_tracks() {
         settings: &settings,
         folder: folder.path(),
     };
-    for name in ["out.mkv", "out.mp4"] {
-        mux.write(&at(name)).await.unwrap();
+    let by_ffmpeg = mux.ffmpeg_arguments(&at("ffmpeg.mkv")).unwrap();
+    tools::run("ffmpeg", &by_ffmpeg).await.unwrap();
+    mux.write(&at("out.mp4")).await.unwrap();
+    let mut names = vec!["ffmpeg.mkv", "out.mp4"];
+    match tools::run("mkvmerge", &["--version".to_owned()]).await {
+        Ok(_) => {
+            mux.with_mkvmerge(&at("mkvmerge.mkv")).await.unwrap();
+            names.push("mkvmerge.mkv");
+        }
+        Err(_) => eprintln!("MKVToolNix is not installed, so this is not checked"),
+    }
+    for name in names {
         let args = [
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_type:stream_tags=title,language:chapter_tags=title",
+            "stream=codec_type:stream_tags=title,language:format_tags:chapter_tags=title",
             "-show_chapters",
             "-of",
             "compact",
@@ -270,6 +281,7 @@ async fn ffmpeg_makes_files_with_all_tracks() {
         assert_eq!(count("subtitle"), 1, "{shown}");
         assert!(shown.contains("title=Episode"), "{shown}");
         assert!(shown.contains("language=eng"), "{shown}");
+        assert!(shown.contains("Tea & <cakes>"), "{shown}");
     }
     mux.write(&at("out.mp3")).await.unwrap();
     assert!(tools::probe(&at("out.mp3")).await.unwrap().seconds > 0.9);
